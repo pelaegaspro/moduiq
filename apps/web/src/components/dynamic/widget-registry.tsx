@@ -365,9 +365,11 @@ function KpiWidgetCard({
     ) {
       targets.push("high");
     }
-    const cnt = records.filter((r) =>
-      targets.includes(String(r.data_json[widget.field!] ?? "").toLowerCase())
-    ).length;
+    const cnt = records.filter((r) => {
+      const fieldVal =
+        widget.field === "status" ? r.status : r.data_json[widget.field!];
+      return targets.includes(String(fieldVal ?? "").toLowerCase());
+    }).length;
     display = String(cnt);
   } else if (widget.metric === "sum_currency" && widget.field) {
     const sum = records.reduce((acc, r) => {

@@ -4,16 +4,35 @@ import * as React from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  BarChart3,
+  BookOpen,
+  Building2,
+  CalendarCheck,
   CheckCircle2,
+  ClipboardCheck,
+  CreditCard,
   ExternalLink,
+  FileSignature,
+  FolderLock,
+  Gift,
   GraduationCap,
+  Library,
+  LifeBuoy,
   Loader2,
   Lock,
+  Mail,
   MessageSquare,
+  PhoneCall,
+  PhoneMissed,
   Plus,
   Puzzle,
   Receipt,
   Search,
+  Send,
+  ShieldCheck,
+  ShoppingBag,
+  Star,
+  TrendingUp,
   Truck,
   Workflow,
 } from "lucide-react";
@@ -87,6 +106,67 @@ const ADDON_RECOMMENDED_SECTORS: Record<string, string[]> = {
   vat_invoicing: ALL_SECTORS,
   n8n_automations: ALL_SECTORS,
   risk_register: ALL_SECTORS,
+  google_reviews: [
+    "healthcare",
+    "ecommerce",
+    "hospitality",
+    "auto_field_services",
+    "real_estate",
+    "education",
+  ],
+  booking_calendar: [
+    "healthcare",
+    "real_estate",
+    "hospitality",
+    "auto_field_services",
+    "education",
+    "finance_legal",
+  ],
+  referral_rewards: [
+    "healthcare",
+    "ecommerce",
+    "real_estate",
+    "education",
+    "hospitality",
+    "saas_agency",
+  ],
+  sales_commissions: ALL_SECTORS,
+  sla_helpdesk: ALL_SECTORS,
+  sop_approvals: ALL_SECTORS,
+  document_vault: [
+    "healthcare",
+    "real_estate",
+    "finance_legal",
+    "oil_gas",
+    "logistics",
+    "fleet",
+    "education",
+  ],
+  payment_links: ALL_SECTORS,
+  accounting_sync: ALL_SECTORS,
+  uae_einvoicing: ALL_SECTORS,
+  portal_lead_sync: ["real_estate", "auto_field_services", "finance_legal"],
+  ecommerce_sync: ["ecommerce", "logistics"],
+  esign_contracts: [
+    "real_estate",
+    "saas_agency",
+    "finance_legal",
+    "oil_gas",
+    "logistics",
+    "auto_field_services",
+  ],
+  waba_campaigns: ALL_SECTORS,
+  missed_call_textback: [
+    "healthcare",
+    "real_estate",
+    "auto_field_services",
+    "hospitality",
+    "education",
+  ],
+  cloud_telephony: ALL_SECTORS,
+  email_campaigns: ALL_SECTORS,
+  ai_knowledge_base: ALL_SECTORS,
+  data_sync_hub: ALL_SECTORS,
 };
 
 function getModuleIcon(slug: string) {
@@ -101,6 +181,44 @@ function getModuleIcon(slug: string) {
       return Receipt;
     case "n8n_automations":
       return Workflow;
+    case "google_reviews":
+      return Star;
+    case "booking_calendar":
+      return CalendarCheck;
+    case "referral_rewards":
+      return Gift;
+    case "sales_commissions":
+      return TrendingUp;
+    case "sla_helpdesk":
+      return LifeBuoy;
+    case "sop_approvals":
+      return ClipboardCheck;
+    case "document_vault":
+      return FolderLock;
+    case "payment_links":
+      return CreditCard;
+    case "accounting_sync":
+      return BookOpen;
+    case "uae_einvoicing":
+      return ShieldCheck;
+    case "portal_lead_sync":
+      return Building2;
+    case "ecommerce_sync":
+      return ShoppingBag;
+    case "esign_contracts":
+      return FileSignature;
+    case "waba_campaigns":
+      return Send;
+    case "missed_call_textback":
+      return PhoneMissed;
+    case "cloud_telephony":
+      return PhoneCall;
+    case "email_campaigns":
+      return Mail;
+    case "ai_knowledge_base":
+      return Library;
+    case "data_sync_hub":
+      return BarChart3;
     default:
       return Puzzle;
   }
@@ -114,6 +232,8 @@ export default function MarketplacePage() {
 
   const [tab, setTab] = React.useState<"addons" | "templates">("addons");
   const [scope, setScope] = React.useState<"recommended" | "all">("recommended");
+  const [priceFilter, setPriceFilter] = React.useState<"all" | "free" | "paid">("all");
+  const [addonSearch, setAddonSearch] = React.useState("");
   const [search, setSearch] = React.useState("");
   const [categoryFilter, setCategoryFilter] = React.useState<
     "recommended" | "all" | TemplateCategory
@@ -148,6 +268,8 @@ export default function MarketplacePage() {
       setNotice({
         tone: "ok",
         text: `Module "${res.slug}" is now ${res.status}.`,
+        openHref: res.status === "active" ? `/modules/${res.slug}` : undefined,
+        openLabel: res.status === "active" ? "Open module" : undefined,
       });
       void queryClient.invalidateQueries({ queryKey: ["marketplace"] });
       void queryClient.invalidateQueries({ queryKey: ["active-manifests"] });
@@ -188,6 +310,7 @@ export default function MarketplacePage() {
 
   const visibleModules = React.useMemo(() => {
     const all = marketplaceQuery.data?.modules ?? [];
+    const q = addonSearch.trim().toLowerCase();
     return all.filter((mod) => {
       if (mod.module_type === "blueprint" && !mod.is_primary_blueprint) {
         return false;
@@ -195,17 +318,24 @@ export default function MarketplacePage() {
       if (PREDEFINED_BUILTIN_SLUGS.has(mod.slug.toLowerCase())) {
         return false;
       }
+      if (priceFilter === "free" && mod.is_paid) return false;
+      if (priceFilter === "paid" && !mod.is_paid) return false;
       if (
-        scope === "all" ||
-        mod.is_primary_blueprint ||
-        mod.install_status === "active"
+        scope !== "all" &&
+        !mod.is_primary_blueprint &&
+        mod.install_status !== "active"
       ) {
-        return true;
+        const allowed = ADDON_RECOMMENDED_SECTORS[mod.slug.toLowerCase()];
+        if (allowed && !allowed.includes(sectorSlug)) return false;
       }
-      const allowed = ADDON_RECOMMENDED_SECTORS[mod.slug.toLowerCase()];
-      return !allowed || allowed.includes(sectorSlug);
+      if (!q) return true;
+      return (
+        mod.display_name.toLowerCase().includes(q) ||
+        mod.description.toLowerCase().includes(q) ||
+        mod.slug.toLowerCase().includes(q)
+      );
     });
-  }, [marketplaceQuery.data?.modules, scope, sectorSlug]);
+  }, [marketplaceQuery.data?.modules, scope, priceFilter, addonSearch, sectorSlug]);
 
   const filteredTemplates = React.useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -336,38 +466,73 @@ export default function MarketplacePage() {
 
       {tab === "addons" ? (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setScope("recommended")}
+                  className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                    scope === "recommended"
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  For {manifest.sector_label}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScope("all")}
+                  className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                    scope === "all"
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  All add-ons
+                </button>
+              </div>
+              <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+                {(
+                  [
+                    ["all", "All"],
+                    ["free", "Included"],
+                    ["paid", "Paid"],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setPriceFilter(val)}
+                    className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                      priceFilter === val
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
+                <Input
+                  placeholder="Search add-ons…"
+                  value={addonSearch}
+                  onChange={(e) => setAddonSearch(e.target.value)}
+                  className="h-8 w-48 pl-8 text-xs sm:w-56"
+                />
+              </div>
               <button
                 type="button"
-                onClick={() => setScope("recommended")}
-                className={`h-7 rounded px-2.5 font-medium transition-colors ${
-                  scope === "recommended"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
+                onClick={() => setTab("templates")}
+                className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
-                For {manifest.sector_label}
-              </button>
-              <button
-                type="button"
-                onClick={() => setScope("all")}
-                className={`h-7 rounded px-2.5 font-medium transition-colors ${
-                  scope === "all"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                All add-ons
+                Browse {TEMPLATE_CATALOG.length} templates →
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setTab("templates")}
-              className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
-              Browse {TEMPLATE_CATALOG.length} screen templates →
-            </button>
           </div>
 
           {marketplaceQuery.isLoading ? (
