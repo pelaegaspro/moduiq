@@ -1099,3 +1099,71 @@ export async function deleteConnector(id: string): Promise<void> {
     auth: true,
   });
 }
+
+// --- CRM Documents (Neon Object Storage) ---
+export interface DocumentDto {
+  id: string;
+  tenant_id: string;
+  lead_id: string | null;
+  file_name: string;
+  content_type: string;
+  size_bytes: number;
+  doc_type: string;
+  is_verified: boolean;
+  expiry_date: string | null;
+  extracted_json: Record<string, string>;
+  uploaded_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UploadUrlResponse {
+  document: DocumentDto;
+  upload_url: string;
+  expires_in: number;
+}
+
+export interface DownloadUrlResponse {
+  id: string;
+  file_name: string;
+  download_url: string;
+  expires_in: number;
+}
+
+export async function listDocuments(leadId?: string): Promise<DocumentDto[]> {
+  const qs = leadId ? `?lead_id=${encodeURIComponent(leadId)}` : "";
+  return apiFetch<DocumentDto[]>(`/documents${qs}`, { auth: true });
+}
+
+export async function createDocumentUploadUrl(input: {
+  lead_id?: string | null;
+  file_name: string;
+  content_type: string;
+  size_bytes: number;
+  doc_type: string;
+  is_verified?: boolean;
+  expiry_date?: string | null;
+  extracted_json?: Record<string, string>;
+}): Promise<UploadUrlResponse> {
+  return apiFetch<UploadUrlResponse>("/documents/upload-url", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getDocumentDownloadUrl(
+  id: string
+): Promise<DownloadUrlResponse> {
+  return apiFetch<DownloadUrlResponse>(
+    `/documents/${encodeURIComponent(id)}/download-url`,
+    { auth: true }
+  );
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  return apiFetch<void>(`/documents/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}

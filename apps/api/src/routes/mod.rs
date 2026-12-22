@@ -2,6 +2,7 @@ pub mod auth;
 pub mod billing;
 pub mod briefing;
 pub mod connectors;
+pub mod documents;
 pub mod dynamic_modules;
 pub mod health;
 pub mod invitations;
@@ -101,6 +102,14 @@ pub fn build_router(state: AppState) -> Router {
         .route("/team/members/{user_id}", delete(team::revoke_member))
         // Inbound WhatsApp / Meta Ads / n8n Webhook Receiver (Bearer token leads:write scope)
         .route("/webhooks/inbound", post(webhooks::inbound_webhook))
+        // CRM Documents & Neon Object Storage (runtime_pool via with_tenant_tx)
+        .route("/documents", get(documents::list_documents))
+        .route("/documents/upload-url", post(documents::create_upload_url))
+        .route(
+            "/documents/{id}/download-url",
+            get(documents::get_download_url),
+        )
+        .route("/documents/{id}", delete(documents::delete_document))
         // Quotations & Payment Tracking (runtime_pool via with_tenant_tx)
         .route(
             "/quotations",

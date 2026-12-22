@@ -2377,3 +2377,115 @@ async fn test_inbound_whatsapp_webhook_upsert_and_isolation() {
     let (_, b_leads) = send_json(&app, Method::GET, "/leads", Some(&b_tok), None).await;
     assert_eq!(b_leads.as_array().unwrap().len(), 0);
 }
+
+#[tokio::test]
+async fn test_documents_presign_quota_and_isolation() {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
+    let state = test_state().await;
+    let app = routes::build_router(state);
+
+    let (_a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "doc-a").await;
+    let (_tid_a, a_tok) = onboard(&app, &a_tok_no_tid, "doc-a", "healthcare").await;
+
+    let (_b_uid, _b_email, b_tok_no_tid, _b_ref) = register_verify_login(&app, "doc-b").await;
+    let (_tid_b, b_tok) = onboard(&app, &b_tok_no_tid, "doc-b", "ecommerce").await;
+
+    // 1. SVG rejected (stored XSS protection)
+    let (svg_st, _) = send_json(
+        &app,
+        Method::POST,
+        "/documents/upload-url",
+        Some(&a_tok),
+        Some(json!({
+            "file_name": "evil.svg",
+            "content_type": "image/svg+xml",
+            "size_bytes": 512,
+            "doc_type": "General Document"
+        })),
+    )
+    .await;
+    assert_eq!(svg_st, StatusCode::BAD_REQUEST);
+
+    // 2. Oversize file (> 10 MB) rejected
+    let (big_st, _) = send_json(
+        &app,
+        Method::POST,
+        "/documents/upload-url",
+        Some(&a_tok),
+        Some(json!({
+            "file_name": "huge.pdf",
+            "content_type": "application/pdf",
+            "size_bytes": 20_000_000,
+            "doc_type": "Contract / Agreement"
+        })),
+    )
+    .await;
+    assert_eq!(big_st, StatusCode::BAD_REQUEST);
+
+    // 3. Valid upload request returns presigned PUT URL (if S3 env vars present in test env)
+    if std::env::var("AWS_ENDPOINT_URL_S3").is_ok() {
+        let (st, created) = send_json(
+            &app,
+            Method::POST,
+            "/documents/upload-url",
+            Some(&a_tok),
+            Some(json!({
+                "file_name": "trade-license.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 2048,
+                "doc_type": "UAE Trade License",
+                "expiry_date": "2027-06-30",
+                "extracted_json": { "License number": "CN-1234567" }
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED, "upload-url failed: {created}");
+        let doc_id = created["document"]["id"].as_str().unwrap();
+        let upload_url = created["upload_url"].as_str().unwrap();
+        assert!(upload_url.contains("X-Amz-Signature="), "expected SigV4 URL");
+
+        // 4. Cross-tenant isolation: Tenant B cannot list, download, or delete Tenant A's doc
+        let (_, b_list) = send_json(&app, Method::GET, "/documents", Some(&b_tok), None).await;
+        assert_eq!(b_list.as_array().unwrap().len(), 0);
+        let (b_dl, _) = send_json(
+            &app,
+            Method::GET,
+            &format!("/documents/{doc_id}/download-url"),
+            Some(&b_tok),
+            None,
+        )
+        .await;
+        assert_eq!(b_dl, StatusCode::NOT_FOUND);
+        let (b_del, _) = send_json(
+            &app,
+            Method::DELETE,
+            &format!("/documents/{doc_id}"),
+            Some(&b_tok),
+            None,
+        )
+        .await;
+        assert_eq!(b_del, StatusCode::NOT_FOUND);
+
+        // 5. Tenant A gets presigned GET URL and soft-deletes cleanly
+        let (a_dl_st, a_dl) = send_json(
+            &app,
+            Method::GET,
+            &format!("/documents/{doc_id}/download-url"),
+            Some(&a_tok),
+            None,
+        )
+        .await;
+        assert_eq!(a_dl_st, StatusCode::OK);
+        assert!(a_dl["download_url"].as_str().unwrap().contains("X-Amz-Signature="));
+
+        let (a_del, _) = send_json(
+            &app,
+            Method::DELETE,
+            &format!("/documents/{doc_id}"),
+            Some(&a_tok),
+            None,
+        )
+        .await;
+        assert_eq!(a_del, StatusCode::NO_CONTENT);
+    }
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -8,13 +9,20 @@ import {
   Download,
   Kanban,
   Loader2,
+  Lock,
   Plus,
   RotateCcw,
+  ScanLine,
   Search,
   Table as TableIcon,
   Upload,
   X,
 } from "lucide-react";
+import { EmiratesIdScanDialog } from "@/components/leads/emirates-id-scan-dialog";
+import {
+  mapAnalysisToCustomFields,
+  type DocumentAnalysisResult,
+} from "@/lib/document-analyzer";
 import { ImportLeadsDialog } from "@/components/leads/import-leads-dialog";
 import { LeadDetailDrawer } from "@/components/leads/lead-detail-drawer";
 import { LeadsKanban } from "@/components/leads/leads-kanban";
@@ -113,12 +121,16 @@ export default function LeadsPage() {
   const [saveViewOpen, setSaveViewOpen] = React.useState(false);
   const [newViewName, setNewViewName] = React.useState("");
   const canRestore = Boolean(me?.permissions.includes("leads:restore"));
+  const hasOcrAddon = Boolean(
+    me?.active_modules.some((m) => m.slug === "emirates_id_ocr")
+  );
   const [selectedLeadId, setSelectedLeadId] = React.useState<string | null>(
     null
   );
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
+  const [scanNewOpen, setScanNewOpen] = React.useState(false);
   const [layoutStatus, setLayoutStatus] = React.useState<string | null>(null);
 
   // Create form state
@@ -812,7 +824,29 @@ export default function LeadsPage() {
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <form onSubmit={handleCreateSubmit} className="space-y-4">
             <DialogHeader>
-              <DialogTitle>New {manifest.record_label_singular}</DialogTitle>
+              <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+                <DialogTitle>New {manifest.record_label_singular}</DialogTitle>
+                {hasOcrAddon ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setScanNewOpen(true)}
+                  >
+                    <ScanLine className="size-3" />
+                    Scan doc
+                  </Button>
+                ) : (
+                  <Link
+                    href="/marketplace"
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted/40 px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                    title="Enable Smart Document & ID Scanner add-on in Marketplace"
+                  >
+                    <Lock className="size-2.5" />
+                    Enable Doc Scan
+                  </Link>
+                )}
+              </div>
               <DialogDescription>
                 Add a new {manifest.record_label_singular.toLowerCase()} to your {manifest.sector_label} pipeline.
               </DialogDescription>
@@ -997,6 +1031,28 @@ export default function LeadsPage() {
         open={importOpen}
         onOpenChange={setImportOpen}
         manifest={manifest}
+      />
+
+      <EmiratesIdScanDialog
+        open={scanNewOpen}
+        onOpenChange={setScanNewOpen}
+        onApply={(result: DocumentAnalysisResult) => {
+          if (result.suggestedName) setFullName(result.suggestedName);
+          const mapped = mapAnalysisToCustomFields(
+            result,
+            manifest.custom_fields.map((f) => f.key)
+          );
+          if (Object.keys(mapped).length > 0) {
+            setCustomData((prev) => ({ ...prev, ...mapped }));
+          }
+          const meta = result.fields
+            .map((f) => `${f.label}: ${f.value}`)
+            .join(" · ");
+          if (meta) {
+            const line = `[${result.documentType}] ${meta}`;
+            setNotes((prev) => (prev ? `${prev}\n${line}` : line));
+          }
+        }}
       />
     </div>
   );

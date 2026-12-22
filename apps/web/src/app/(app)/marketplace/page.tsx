@@ -27,6 +27,7 @@ import {
   Plus,
   Puzzle,
   Receipt,
+  ScanLine,
   Search,
   Send,
   ShieldCheck,
@@ -167,6 +168,7 @@ const ADDON_RECOMMENDED_SECTORS: Record<string, string[]> = {
   email_campaigns: ALL_SECTORS,
   ai_knowledge_base: ALL_SECTORS,
   data_sync_hub: ALL_SECTORS,
+  emirates_id_ocr: ALL_SECTORS,
 };
 
 function getModuleIcon(slug: string) {
@@ -219,6 +221,8 @@ function getModuleIcon(slug: string) {
       return Library;
     case "data_sync_hub":
       return BarChart3;
+    case "emirates_id_ocr":
+      return ScanLine;
     default:
       return Puzzle;
   }

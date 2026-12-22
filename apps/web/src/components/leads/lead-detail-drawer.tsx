@@ -8,16 +8,29 @@ import {
   Building2,
   CheckCircle2,
   Circle,
+  Download,
   ExternalLink,
+  FileText,
   Gauge,
   Loader2,
+  Lock,
   Mail,
   MessageSquare,
   Phone,
   Plus,
+  ScanLine,
   Send,
+  Trash2,
+  Upload,
   Webhook,
 } from "lucide-react";
+import { EmiratesIdScanDialog } from "@/components/leads/emirates-id-scan-dialog";
+import { useMe } from "@/hooks/use-me";
+import {
+  analyzeDocumentText,
+  mapAnalysisToCustomFields,
+  type DocumentAnalysisResult,
+} from "@/lib/document-analyzer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,8 +45,12 @@ import {
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  createDocumentUploadUrl,
   createTask,
+  deleteDocument,
   deleteLead,
+  getDocumentDownloadUrl,
+  listDocuments,
   listTasks,
   updateLead,
   updateTask,
@@ -68,6 +85,10 @@ export function LeadDetailDrawer({
   onStageChange,
 }: LeadDetailDrawerProps) {
   const queryClient = useQueryClient();
+  const { data: me } = useMe();
+  const hasOcrAddon = Boolean(
+    me?.active_modules.some((m) => m.slug === "emirates_id_ocr")
+  );
   const [noteInput, setNoteInput] = React.useState("");
   const [waReply, setWaReply] = React.useState("");
   const [noteKind, setNoteKind] = React.useState<"note" | "whatsapp" | "n8n">(
@@ -79,6 +100,9 @@ export function LeadDetailDrawer({
   );
   const [newTaskTitle, setNewTaskTitle] = React.useState("");
   const [newTaskDue, setNewTaskDue] = React.useState("");
+  const [scanOpen, setScanOpen] = React.useState(false);
+  const [docBusy, setDocBusy] = React.useState(false);
+  const [docError, setDocError] = React.useState<string | null>(null);
 
   // Sync notes & custom_data drafts whenever selected lead changes.
   const leadId = lead?.id ?? null;
@@ -98,6 +122,126 @@ export function LeadDetailDrawer({
     queryFn: () => listTasks({ lead_id: leadId! }),
     enabled: Boolean(open && leadId),
   });
+
+  const documentsQuery = useQuery({
+    queryKey: ["documents", { lead_id: leadId }],
+    queryFn: () => listDocuments(leadId!),
+    enabled: Boolean(open && leadId),
+  });
+
+  const deleteDocMutation = useMutation({
+    mutationFn: (docId: string) => deleteDocument(docId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["documents", { lead_id: leadId }] });
+    },
+  });
+
+  async function handleUploadDocument(file: File | undefined) {
+    if (!file || !lead) return;
+    setDocError(null);
+    const allowed = new Set([
+      "application/pdf",
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "text/plain",
+      "text/csv",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ]);
+    if (!allowed.has(file.type)) {
+      setDocError("Unsupported file. Upload PDF, PNG, JPG, WebP, TXT, CSV, XLSX, or DOCX.");
+      return;
+    }
+    if (file.size <= 0 || file.size > 10 * 1024 * 1024) {
+      setDocError("File must be 10 MB or smaller.");
+      return;
+    }
+
+    setDocBusy(true);
+    try {
+      let analysis: DocumentAnalysisResult = {
+        documentType: "General Document",
+        confidence: "Low",
+        verified: false,
+        fields: [],
+      };
+      if (file.type === "text/plain" || file.type === "text/csv") {
+        const txt = await file.text();
+        analysis = analyzeDocumentText(txt);
+      } else if (file.type.startsWith("image/")) {
+        const { createWorker } = await import("tesseract.js");
+        const url = URL.createObjectURL(file);
+        const worker = await createWorker("eng");
+        try {
+          const res = await worker.recognize(url);
+          analysis = analyzeDocumentText(res.data.text ?? "");
+        } finally {
+          URL.revokeObjectURL(url);
+          await worker.terminate();
+        }
+      }
+
+      const extracted: Record<string, string> = {};
+      for (const f of analysis.fields) {
+        if (f.value.trim()) extracted[f.label] = f.value.trim();
+      }
+      const expiryField = analysis.fields.find((f) => f.key === "expiry_date");
+
+      const { upload_url } = await createDocumentUploadUrl({
+        lead_id: lead.id,
+        file_name: file.name,
+        content_type: file.type,
+        size_bytes: file.size,
+        doc_type: analysis.documentType,
+        is_verified: analysis.verified,
+        expiry_date: expiryField?.value || null,
+        extracted_json: extracted,
+      });
+
+      const putRes = await fetch(upload_url, {
+        method: "PUT",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+      if (!putRes.ok) {
+        throw new Error(`Upload failed (${putRes.status}).`);
+      }
+
+      void queryClient.invalidateQueries({ queryKey: ["documents", { lead_id: lead.id }] });
+      const mapped = mapAnalysisToCustomFields(
+        analysis,
+        manifest.custom_fields.map((f) => f.key)
+      );
+      const summary = analysis.fields.map((f) => `${f.label}: ${f.value}`).join(" · ");
+      patchLeadMutation.mutate({
+        id: lead.id,
+        payload: {
+          ...(Object.keys(mapped).length > 0
+            ? { custom_data: { ...customDraft, ...mapped } }
+            : {}),
+          append_note: summary
+            ? `Uploaded [${analysis.documentType}] ${file.name} — ${summary}`
+            : `Uploaded document: ${file.name} (${analysis.documentType})`,
+          append_kind: "note",
+        },
+      });
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : "Could not upload document.");
+    } finally {
+      setDocBusy(false);
+    }
+  }
+
+  async function handleDownloadDocument(docId: string) {
+    try {
+      setDocError(null);
+      const res = await getDocumentDownloadUrl(docId);
+      window.open(res.download_url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : "Could not get download link.");
+    }
+  }
 
   const patchLeadMutation = useMutation({
     mutationFn: ({
@@ -266,24 +410,46 @@ export function LeadDetailDrawer({
           {manifest.custom_fields.length > 0 && (
             <>
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <Label className="text-xs font-medium">
                     {manifest.sector_label} Fields
                   </Label>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    disabled={patchLeadMutation.isPending}
-                    onClick={() =>
-                      patchLeadMutation.mutate({
-                        id: lead.id,
-                        payload: { custom_data: customDraft },
-                      })
-                    }
-                  >
-                    Save fields
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    {hasOcrAddon ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => setScanOpen(true)}
+                      >
+                        <ScanLine className="size-3" />
+                        Scan doc
+                      </Button>
+                    ) : (
+                      <Link
+                        href="/marketplace"
+                        className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted/40 px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                        title="Enable Smart Document & ID Scanner add-on in Marketplace"
+                      >
+                        <Lock className="size-2.5" />
+                        Scan doc
+                      </Link>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={patchLeadMutation.isPending}
+                      onClick={() =>
+                        patchLeadMutation.mutate({
+                          id: lead.id,
+                          payload: { custom_data: customDraft },
+                        })
+                      }
+                    >
+                      Save fields
+                    </Button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {manifest.custom_fields.map((field) => (
@@ -453,6 +619,114 @@ export function LeadDetailDrawer({
                 <Plus className="size-3.5" />
               </Button>
             </form>
+          </div>
+
+          <Separator />
+
+          {/* Stored Documents (Neon Object Storage + Auto-Classification) */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-medium">Documents &amp; attachments</h3>
+                <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
+                  {documentsQuery.data?.length ?? 0}
+                </Badge>
+              </div>
+              <label className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted">
+                {docBusy ? (
+                  <>
+                    <Loader2 className="size-3 animate-spin" />
+                    Uploading…
+                  </>
+                ) : (
+                  <>
+                    <Upload className="size-3" />
+                    Upload file
+                  </>
+                )}
+                <input
+                  type="file"
+                  disabled={docBusy}
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.xlsx,.docx"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    void handleUploadDocument(f);
+                  }}
+                />
+              </label>
+            </div>
+
+            {docError && (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive"
+              >
+                {docError}
+              </div>
+            )}
+
+            {documentsQuery.isLoading ? (
+              <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" />
+                Loading documents…
+              </div>
+            ) : (documentsQuery.data ?? []).length === 0 ? (
+              <p className="text-[11px] text-muted-foreground">
+                No files uploaded yet. Upload PDFs, IDs, licenses, or receipts —
+                images &amp; text are auto-classified and stored privately.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {documentsQuery.data?.map((doc) => (
+                  <div
+                    key={doc.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/20 px-2.5 py-2"
+                  >
+                    <div className="flex min-w-0 items-start gap-2">
+                      <FileText className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="truncate text-xs font-medium text-foreground">
+                          {doc.file_name}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                          <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-normal">
+                            {doc.doc_type}
+                          </Badge>
+                          <span>{(doc.size_bytes / 1024).toFixed(1)} KB</span>
+                          {doc.expiry_date && (
+                            <span className="font-mono">Exp {doc.expiry_date}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Download ${doc.file_name}`}
+                        onClick={() => void handleDownloadDocument(doc.id)}
+                      >
+                        <Download className="size-3" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Remove ${doc.file_name}`}
+                        disabled={deleteDocMutation.isPending}
+                        onClick={() => deleteDocMutation.mutate(doc.id)}
+                        className="text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="size-3" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <Separator />
@@ -704,6 +978,33 @@ export function LeadDetailDrawer({
           </Button>
         </div>
       </SheetContent>
+
+      <EmiratesIdScanDialog
+        open={scanOpen}
+        onOpenChange={setScanOpen}
+        onApply={(result: DocumentAnalysisResult) => {
+          const mapped = mapAnalysisToCustomFields(
+            result,
+            manifest.custom_fields.map((f) => f.key)
+          );
+          const nextCustom = { ...customDraft, ...mapped };
+          setCustomDraft(nextCustom);
+          const summaryParts = result.fields.map((f) => `${f.label}: ${f.value}`);
+          patchLeadMutation.mutate({
+            id: lead.id,
+            payload: {
+              ...(result.suggestedName ? { full_name: result.suggestedName } : {}),
+              custom_data: nextCustom,
+              ...(summaryParts.length > 0
+                ? {
+                    append_note: `Document analyzed [${result.documentType}${result.verified ? " · Verified" : ""}]: ${summaryParts.join(" · ")}`,
+                    append_kind: "note",
+                  }
+                : {}),
+            },
+          });
+        }}
+      />
     </Sheet>
   );
 }
