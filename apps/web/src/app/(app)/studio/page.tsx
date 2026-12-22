@@ -1,0 +1,598 @@
+"use client";
+
+import * as React from "react";
+import { useRouter } from "next/navigation";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  LayoutGrid,
+  Loader2,
+  Plus,
+  Rocket,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+import { DynamicWidgetRenderer } from "@/components/dynamic/widget-registry";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { publishManifest } from "@/lib/api-client";
+import {
+  STUDIO_TEMPLATES,
+  type DynamicFieldDef,
+  type DynamicFieldType,
+  type DynamicManifestV2,
+  type DynamicStatusDef,
+  type DynamicWidgetDef,
+} from "@/lib/dynamic-manifest";
+
+const FIELD_TYPE_OPTIONS: { value: DynamicFieldType; label: string }[] = [
+  { value: "text", label: "Text" },
+  { value: "number", label: "Number" },
+  { value: "currency_aed", label: "AED Currency" },
+  { value: "date", label: "Date" },
+  { value: "select", label: "Dropdown" },
+  { value: "boolean", label: "Yes / No" },
+];
+
+function toSnakeKey(raw: string, fallback = "item"): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!cleaned) return fallback;
+  const prefixed = /^[a-z]/.test(cleaned) ? cleaned : `f_${cleaned}`;
+  return prefixed.slice(0, 40);
+}
+
+interface EditableField {
+  id: string;
+  label: string;
+  type: DynamicFieldType;
+  required: boolean;
+  optionsText: string;
+}
+
+function fieldsFromManifest(fields: DynamicFieldDef[]): EditableField[] {
+  return fields.map((f, idx) => ({
+    id: `${f.key}-${idx}`,
+    label: f.label,
+    type: f.type,
+    required: Boolean(f.required),
+    optionsText: (f.options ?? []).join(", "),
+  }));
+}
+
+export default function ScreenStudioPage() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+
+  const initial = STUDIO_TEMPLATES[0];
+  const [slug, setSlug] = React.useState(initial.manifest.module_slug);
+  const [slugEdited, setSlugEdited] = React.useState(false);
+  const [displayName, setDisplayName] = React.useState(initial.manifest.title);
+  const [description, setDescription] = React.useState(initial.description);
+  const [icon, setIcon] = React.useState(initial.manifest.icon ?? "layers");
+
+  const [statuses, setStatuses] = React.useState<DynamicStatusDef[]>(
+    initial.manifest.statuses
+  );
+  const [newStatusLabel, setNewStatusLabel] = React.useState("");
+
+  const [fields, setFields] = React.useState<EditableField[]>(() =>
+    fieldsFromManifest(initial.manifest.fields)
+  );
+
+  const [includeKpis, setIncludeKpis] = React.useState(true);
+  const [includeChart, setIncludeChart] = React.useState(true);
+  const [includeBoard, setIncludeBoard] = React.useState(true);
+  const [publishError, setPublishError] = React.useState<string | null>(null);
+
+  const builtManifest = React.useMemo<DynamicManifestV2>(() => {
+    const safeSlug = toSnakeKey(slug || displayName, "custom_module");
+    const safeStatuses = statuses
+      .map((s) => ({
+        key: toSnakeKey(s.key || s.label, "open"),
+        label: s.label.trim().slice(0, 40) || "Open",
+      }))
+      .slice(0, 8);
+
+    const usedFieldKeys = new Set<string>();
+    const safeFields: DynamicFieldDef[] = fields.slice(0, 20).map((f, idx) => {
+      const base = toSnakeKey(f.label, `field_${idx + 1}`);
+      let key = base;
+      let n = 2;
+      while (usedFieldKeys.has(key)) {
+        key = `${base.slice(0, 36)}_${n++}`;
+      }
+      usedFieldKeys.add(key);
+
+      const out: DynamicFieldDef = {
+        key,
+        label: f.label.trim().slice(0, 60) || `Field ${idx + 1}`,
+        type: f.type,
+        required: f.required,
+      };
+      if (f.type === "select") {
+        const opts = f.optionsText
+          .split(",")
+          .map((o) => o.trim())
+          .filter(Boolean)
+          .slice(0, 25);
+        out.options = opts.length > 0 ? opts : ["Option 1", "Option 2"];
+      }
+      return out;
+    });
+
+    const widgets: DynamicWidgetDef[] = [];
+    if (includeKpis) {
+      widgets.push({
+        id: "kpi_total",
+        type: "kpi_card",
+        title: `Total ${displayName.trim() || "Items"}`.slice(0, 60),
+        metric: "count",
+      });
+      const currencyField = safeFields.find((f) => f.type === "currency_aed");
+      if (currencyField) {
+        widgets.push({
+          id: "kpi_amount",
+          type: "kpi_card",
+          title: `Total ${currencyField.label}`.slice(0, 60),
+          metric: "sum_currency",
+          field: currencyField.key,
+        });
+      }
+    }
+    if (includeChart) {
+      widgets.push({
+        id: "chart_status",
+        type: "chart_bar",
+        title: "Entries by Status",
+        group_by: "status",
+      });
+    }
+    widgets.push({
+      id: "table_main",
+      type: "data_table",
+      title: "Records",
+    });
+    if (includeBoard) {
+      widgets.push({
+        id: "board_main",
+        type: "kanban_board",
+        title: "Status Board",
+      });
+    }
+
+    return {
+      schema_version: "2.0",
+      module_slug: safeSlug,
+      title: displayName.trim().slice(0, 80) || "Custom Module",
+      description: description.trim().slice(0, 300),
+      icon,
+      statuses:
+        safeStatuses.length > 0
+          ? safeStatuses
+          : [{ key: "open", label: "Open" }],
+      fields:
+        safeFields.length > 0
+          ? safeFields
+          : [{ key: "notes", label: "Notes", type: "text", required: false }],
+      widgets,
+    };
+  }, [
+    slug,
+    displayName,
+    description,
+    icon,
+    statuses,
+    fields,
+    includeKpis,
+    includeChart,
+    includeBoard,
+  ]);
+
+  const publishMutation = useMutation({
+    mutationFn: () =>
+      publishManifest({
+        module_slug: builtManifest.module_slug,
+        display_name: builtManifest.title,
+        description: builtManifest.description ?? "",
+        version: "1.0.0",
+        manifest: builtManifest,
+      }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ["active-manifests"] });
+      void queryClient.invalidateQueries({ queryKey: ["marketplace"] });
+      router.push(`/modules/${res.slug}`);
+    },
+    onError: (err: Error) => setPublishError(err.message),
+  });
+
+  function loadTemplate(id: string) {
+    const tpl = STUDIO_TEMPLATES.find((t) => t.id === id);
+    if (!tpl) return;
+    setSlug(tpl.manifest.module_slug);
+    setSlugEdited(false);
+    setDisplayName(tpl.manifest.title);
+    setDescription(tpl.description);
+    setIcon(tpl.manifest.icon ?? "layers");
+    setStatuses(tpl.manifest.statuses);
+    setFields(fieldsFromManifest(tpl.manifest.fields));
+    setIncludeKpis(tpl.manifest.widgets.some((w) => w.type === "kpi_card"));
+    setIncludeChart(tpl.manifest.widgets.some((w) => w.type === "chart_bar"));
+    setIncludeBoard(tpl.manifest.widgets.some((w) => w.type === "kanban_board"));
+    setPublishError(null);
+  }
+
+  function addStatus() {
+    const label = newStatusLabel.trim();
+    if (!label || statuses.length >= 8) return;
+    const key = toSnakeKey(label, `status_${statuses.length + 1}`);
+    if (statuses.some((s) => s.key === key)) return;
+    setStatuses((prev) => [...prev, { key, label }]);
+    setNewStatusLabel("");
+  }
+
+  function addField() {
+    if (fields.length >= 20) return;
+    setFields((prev) => [
+      ...prev,
+      {
+        id: `fld-${Date.now()}-${prev.length}`,
+        label: "",
+        type: "text",
+        required: false,
+        optionsText: "",
+      },
+    ]);
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <LayoutGrid className="size-5 text-primary" />
+            <h2 className="text-xl font-semibold tracking-tight">
+              Screen Studio
+            </h2>
+            <Badge variant="outline" className="text-[11px] font-normal">
+              Private to workspace
+            </Badge>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Create and manage custom screens for your team.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {STUDIO_TEMPLATES.map((tpl) => (
+            <Button
+              key={tpl.id}
+              size="sm"
+              variant="outline"
+              onClick={() => loadTemplate(tpl.id)}
+            >
+              Load {tpl.name}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        {/* Left: Visual No-Code Builder (zero raw JSON exposed) */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm font-medium">
+              Configure Screen
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Pick a template or customize fields, statuses, and views. Your module is built and validated privately server-side.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="st-name" className="text-xs">
+                  Screen name
+                </Label>
+                <Input
+                  id="st-name"
+                  value={displayName}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setDisplayName(next);
+                    if (!slugEdited) {
+                      setSlug(toSnakeKey(next, "custom_module"));
+                    }
+                  }}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="st-slug" className="text-xs">
+                  URL identifier
+                </Label>
+                <Input
+                  id="st-slug"
+                  value={slug}
+                  onChange={(e) => {
+                    setSlugEdited(true);
+                    setSlug(e.target.value.toLowerCase());
+                  }}
+                  placeholder="custom_risk_matrix"
+                  className="font-mono text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="st-desc" className="text-xs">
+                Description
+              </Label>
+              <Input
+                id="st-desc"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+
+            {/* Workflow Statuses */}
+            <div className="space-y-2">
+              <Label className="text-xs">Workflow statuses</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {statuses.map((st) => (
+                  <Badge
+                    key={st.key}
+                    variant="secondary"
+                    className="gap-1.5 py-1 pr-1.5 pl-2.5 text-[11px] font-normal"
+                  >
+                    {st.label}
+                    {statuses.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Remove ${st.label}`}
+                        onClick={() =>
+                          setStatuses((prev) =>
+                            prev.filter((item) => item.key !== st.key)
+                          )
+                        }
+                        className="text-muted-foreground hover:text-destructive"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </Badge>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Add status (e.g. Approved)"
+                  value={newStatusLabel}
+                  onChange={(e) => setNewStatusLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addStatus();
+                    }
+                  }}
+                  className="h-8 text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!newStatusLabel.trim() || statuses.length >= 8}
+                  onClick={addStatus}
+                >
+                  <Plus className="size-3.5" />
+                  Add
+                </Button>
+              </div>
+            </div>
+
+            {/* Custom Fields */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs">Fields ({fields.length}/20)</Label>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={fields.length >= 20}
+                  onClick={addField}
+                >
+                  <Plus className="size-3" />
+                  Add field
+                </Button>
+              </div>
+              <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                {fields.map((field) => (
+                  <div
+                    key={field.id}
+                    className="space-y-2 rounded-md border border-border bg-muted/20 p-2.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Input
+                        placeholder="Field label"
+                        value={field.label}
+                        onChange={(e) =>
+                          setFields((prev) =>
+                            prev.map((f) =>
+                              f.id === field.id
+                                ? { ...f, label: e.target.value }
+                                : f
+                            )
+                          )
+                        }
+                        className="h-8 flex-1 text-xs"
+                      />
+                      <select
+                        value={field.type}
+                        onChange={(e) =>
+                          setFields((prev) =>
+                            prev.map((f) =>
+                              f.id === field.id
+                                ? {
+                                    ...f,
+                                    type: e.target.value as DynamicFieldType,
+                                  }
+                                : f
+                            )
+                          )
+                        }
+                        className="h-8 rounded-md border border-input bg-background px-2 text-xs outline-none"
+                      >
+                        {FIELD_TYPE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <label className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          checked={field.required}
+                          onChange={(e) =>
+                            setFields((prev) =>
+                              prev.map((f) =>
+                                f.id === field.id
+                                  ? { ...f, required: e.target.checked }
+                                  : f
+                              )
+                            )
+                          }
+                        />
+                        Req
+                      </label>
+                      {fields.length > 1 && (
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label="Remove field"
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() =>
+                            setFields((prev) =>
+                              prev.filter((f) => f.id !== field.id)
+                            )
+                          }
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                    {field.type === "select" && (
+                      <Input
+                        placeholder="Dropdown options (comma-separated, e.g. Low, Medium, High)"
+                        value={field.optionsText}
+                        onChange={(e) =>
+                          setFields((prev) =>
+                            prev.map((f) =>
+                              f.id === field.id
+                                ? { ...f, optionsText: e.target.value }
+                                : f
+                            )
+                          )
+                        }
+                        className="h-7 text-[11px]"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Widget View Toggles */}
+            <div className="space-y-2">
+              <Label className="text-xs">Included views &amp; widgets</Label>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 hover:bg-muted/30">
+                  <input
+                    type="checkbox"
+                    checked={includeKpis}
+                    onChange={(e) => setIncludeKpis(e.target.checked)}
+                  />
+                  KPI Cards
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 hover:bg-muted/30">
+                  <input
+                    type="checkbox"
+                    checked={includeChart}
+                    onChange={(e) => setIncludeChart(e.target.checked)}
+                  />
+                  Status Chart
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 hover:bg-muted/30">
+                  <input
+                    type="checkbox"
+                    checked={includeBoard}
+                    onChange={(e) => setIncludeBoard(e.target.checked)}
+                  />
+                  Status Board
+                </label>
+              </div>
+            </div>
+
+            {publishError && (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                {publishError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <ShieldCheck className="size-3.5 text-emerald-600" />
+                Processed &amp; validated strictly on the backend
+              </span>
+              <Button
+                size="sm"
+                disabled={!displayName.trim() || publishMutation.isPending}
+                onClick={() => {
+                  setPublishError(null);
+                  publishMutation.mutate();
+                }}
+              >
+                {publishMutation.isPending ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Rocket className="size-3.5" />
+                )}
+                Publish module
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Right: Live Safe Renderer Preview */}
+        <Card className="min-w-0">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm font-medium">
+              Live Preview
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Preview how this custom screen renders for your team. No code or raw schemas are exposed.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="min-w-0 overflow-x-auto">
+            <DynamicWidgetRenderer
+              manifest={builtManifest}
+              records={[]}
+              viewMode="table"
+            />
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}

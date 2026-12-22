@@ -1,0 +1,622 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  CheckCircle2,
+  ExternalLink,
+  GraduationCap,
+  Loader2,
+  Lock,
+  MessageSquare,
+  Plus,
+  Puzzle,
+  Receipt,
+  Search,
+  Truck,
+  Workflow,
+} from "lucide-react";
+import { ModuleIcon } from "@/components/dynamic/widget-registry";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
+import { ME_QUERY_KEY, useMe } from "@/hooks/use-me";
+import {
+  fetchActiveManifests,
+  listMarketplace,
+  publishManifest,
+  toggleMarketplaceModule,
+  type MarketplaceModuleDto,
+} from "@/lib/api-client";
+import { formatAed } from "@/lib/crm-constants";
+import { resolveSectorManifest } from "@/lib/sector-blueprints";
+import {
+  TEMPLATE_CATALOG,
+  TEMPLATE_CATEGORIES,
+  buildTenantTemplateSlug,
+  toDynamicManifest,
+  type CatalogTemplate,
+  type TemplateCategory,
+} from "@/lib/template-catalog";
+
+/** Built-in sector screens are auto-installed on onboarding and never shown as Marketplace clutter. */
+const PREDEFINED_BUILTIN_SLUGS = new Set([
+  "cod_ndr_tracker",
+  "retainer_renewals",
+  "guest_bookings",
+  "amc_job_cards",
+  "kyc_compliance",
+]);
+
+/** Sectors each optional add-on is recommended for (unknown/private add-ons always show). */
+const ALL_SECTORS = [
+  "healthcare",
+  "oil_gas",
+  "logistics",
+  "fleet",
+  "real_estate",
+  "education",
+  "ecommerce",
+  "saas_agency",
+  "hospitality",
+  "auto_field_services",
+  "finance_legal",
+];
+
+const ADDON_RECOMMENDED_SECTORS: Record<string, string[]> = {
+  whatsapp_ai: [
+    "logistics",
+    "fleet",
+    "real_estate",
+    "education",
+    "ecommerce",
+    "saas_agency",
+    "hospitality",
+    "auto_field_services",
+  ],
+  vat_invoicing: ALL_SECTORS,
+  n8n_automations: ALL_SECTORS,
+  risk_register: ALL_SECTORS,
+};
+
+function getModuleIcon(slug: string) {
+  switch (slug) {
+    case "fleet":
+      return Truck;
+    case "education":
+      return GraduationCap;
+    case "whatsapp_ai":
+      return MessageSquare;
+    case "vat_invoicing":
+      return Receipt;
+    case "n8n_automations":
+      return Workflow;
+    default:
+      return Puzzle;
+  }
+}
+
+export default function MarketplacePage() {
+  const queryClient = useQueryClient();
+  const { data: me } = useMe();
+  const manifest = resolveSectorManifest(me);
+  const sectorSlug = (me?.blueprint?.slug ?? "logistics").toLowerCase();
+
+  const [tab, setTab] = React.useState<"addons" | "templates">("addons");
+  const [scope, setScope] = React.useState<"recommended" | "all">("recommended");
+  const [search, setSearch] = React.useState("");
+  const [categoryFilter, setCategoryFilter] = React.useState<
+    "recommended" | "all" | TemplateCategory
+  >("all");
+  const [notice, setNotice] = React.useState<{
+    tone: "error" | "ok";
+    text: string;
+    openHref?: string;
+    openLabel?: string;
+  } | null>(null);
+
+  const canManage = Boolean(me?.permissions.includes("modules:manage"));
+
+  const marketplaceQuery = useQuery({
+    queryKey: ["marketplace"],
+    queryFn: listMarketplace,
+  });
+
+  const activeManifestsQuery = useQuery({
+    queryKey: ["active-manifests"],
+    queryFn: fetchActiveManifests,
+  });
+  const activeV2Slugs = React.useMemo(
+    () => new Set((activeManifestsQuery.data ?? []).map((m) => m.slug)),
+    [activeManifestsQuery.data]
+  );
+
+  const toggleMutation = useMutation({
+    mutationFn: ({ slug, enable }: { slug: string; enable: boolean }) =>
+      toggleMarketplaceModule(slug, enable),
+    onSuccess: (res) => {
+      setNotice({
+        tone: "ok",
+        text: `Module "${res.slug}" is now ${res.status}.`,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["marketplace"] });
+      void queryClient.invalidateQueries({ queryKey: ["active-manifests"] });
+      void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
+    },
+    onError: (err: Error) => {
+      setNotice({ tone: "error", text: err.message });
+    },
+  });
+
+  const installTemplateMutation = useMutation({
+    mutationFn: async (template: CatalogTemplate) => {
+      const slug = buildTenantTemplateSlug(me?.tenant.id, template.slug);
+      const doc = toDynamicManifest(template, slug);
+      const res = await publishManifest({
+        module_slug: slug,
+        display_name: template.title,
+        description: template.description,
+        version: "1.0.0",
+        manifest: doc,
+      });
+      return { res, template };
+    },
+    onSuccess: ({ res, template }) => {
+      setNotice({
+        tone: "ok",
+        text: `"${template.title}" is now installed in your sidebar.`,
+        openHref: `/modules/${res.slug}`,
+        openLabel: `Open ${template.title}`,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["active-manifests"] });
+      void queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
+    },
+    onError: (err: Error) => {
+      setNotice({ tone: "error", text: err.message });
+    },
+  });
+
+  const visibleModules = React.useMemo(() => {
+    const all = marketplaceQuery.data?.modules ?? [];
+    return all.filter((mod) => {
+      if (mod.module_type === "blueprint" && !mod.is_primary_blueprint) {
+        return false;
+      }
+      if (PREDEFINED_BUILTIN_SLUGS.has(mod.slug.toLowerCase())) {
+        return false;
+      }
+      if (
+        scope === "all" ||
+        mod.is_primary_blueprint ||
+        mod.install_status === "active"
+      ) {
+        return true;
+      }
+      const allowed = ADDON_RECOMMENDED_SECTORS[mod.slug.toLowerCase()];
+      return !allowed || allowed.includes(sectorSlug);
+    });
+  }, [marketplaceQuery.data?.modules, scope, sectorSlug]);
+
+  const filteredTemplates = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return TEMPLATE_CATALOG.filter((item) => {
+      if (categoryFilter === "recommended") {
+        if (!item.sectors.includes(sectorSlug)) return false;
+      } else if (categoryFilter !== "all" && item.category !== categoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q)
+      );
+    });
+  }, [categoryFilter, search, sectorSlug]);
+
+  function renderBadge(mod: MarketplaceModuleDto) {
+    if (mod.install_status === "active") {
+      return (
+        <Badge className="gap-1 bg-emerald-600 text-[10px] font-medium text-white hover:bg-emerald-600">
+          <CheckCircle2 className="size-3" />
+          Enabled
+        </Badge>
+      );
+    }
+    if (!mod.can_enable_on_plan) {
+      return (
+        <Badge
+          variant="outline"
+          className="gap-1 border-amber-500/40 bg-amber-500/10 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+        >
+          <Lock className="size-3" />
+          Upgrade Plan
+        </Badge>
+      );
+    }
+    return (
+      <Badge variant="secondary" className="text-[10px] font-normal">
+        Install
+      </Badge>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <h2 className="text-xl font-semibold tracking-tight">
+              Feature Marketplace
+            </h2>
+            {marketplaceQuery.data && (
+              <Badge
+                variant="outline"
+                className="text-[11px] font-normal capitalize"
+              >
+                {marketplaceQuery.data.plan_code} plan
+              </Badge>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Apps, add-ons, and {TEMPLATE_CATALOG.length} ready-to-install screen
+            templates for {manifest.sector_label}.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setTab("addons")}
+              className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                tab === "addons"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Add-ons
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("templates")}
+              className={`h-7 rounded px-2.5 font-medium tabular-nums transition-colors ${
+                tab === "templates"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Templates ({TEMPLATE_CATALOG.length})
+            </button>
+          </div>
+          {canManage && (
+            <Button
+              size="sm"
+              variant="outline"
+              nativeButton={false}
+              render={<Link href="/studio" />}
+            >
+              <Plus className="size-3.5" />
+              New Custom Screen
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {notice && (
+        <div
+          role={notice.tone === "error" ? "alert" : "status"}
+          className={
+            notice.tone === "error"
+              ? "rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              : "flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"
+          }
+        >
+          <span>{notice.text}</span>
+          {notice.tone === "ok" && notice.openHref && (
+            <Link
+              href={notice.openHref}
+              className="font-medium underline underline-offset-4 hover:opacity-80"
+            >
+              {notice.openLabel ?? "Open"}
+            </Link>
+          )}
+        </div>
+      )}
+
+      {tab === "addons" ? (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setScope("recommended")}
+                className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                  scope === "recommended"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                For {manifest.sector_label}
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope("all")}
+                className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                  scope === "all"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                All add-ons
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTab("templates")}
+              className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Browse {TEMPLATE_CATALOG.length} screen templates →
+            </button>
+          </div>
+
+          {marketplaceQuery.isLoading ? (
+            <div className="flex items-center justify-center rounded-lg border border-border py-16 text-sm text-muted-foreground">
+              <Loader2 className="mr-2 size-4 animate-spin" />
+              Loading marketplace catalog…
+            </div>
+          ) : marketplaceQuery.isError ? (
+            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive">
+              Failed to load marketplace: {marketplaceQuery.error.message}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {visibleModules.map((mod) => {
+                const Icon = getModuleIcon(mod.slug);
+                const isActive = mod.install_status === "active";
+                const busy =
+                  toggleMutation.isPending &&
+                  toggleMutation.variables?.slug === mod.slug;
+
+                return (
+                  <Card key={mod.id} className="flex flex-col">
+                    <CardHeader className="space-y-3 pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="inline-flex size-9 items-center justify-center rounded-md border border-border bg-muted/40">
+                          <Icon className="size-4 text-foreground" />
+                        </span>
+                        {renderBadge(mod)}
+                      </div>
+                      <div className="space-y-1">
+                        <CardTitle className="flex items-center gap-2 text-sm font-medium">
+                          {mod.display_name}
+                        </CardTitle>
+                        <CardDescription className="text-xs leading-relaxed">
+                          {mod.description}
+                        </CardDescription>
+                      </div>
+                    </CardHeader>
+
+                    <CardContent className="mt-auto flex items-center justify-between pt-0 pb-3 text-[11px] text-muted-foreground">
+                      <span className="text-muted-foreground">
+                        v{mod.latest_version ?? "1.0.0"}
+                      </span>
+                      <span className="font-medium text-foreground">
+                        {mod.is_paid
+                          ? `${formatAed(mod.monthly_price_amount)}/mo`
+                          : "Included"}
+                      </span>
+                    </CardContent>
+
+                    <Separator />
+                    <CardFooter className="flex items-center justify-between py-3">
+                      <span className="text-[11px] capitalize text-muted-foreground">
+                        {mod.is_primary_blueprint
+                          ? "Primary blueprint"
+                          : mod.module_type}
+                      </span>
+
+                      <div className="flex items-center gap-1.5">
+                        {isActive && activeV2Slugs.has(mod.slug) && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            nativeButton={false}
+                            render={<Link href={`/modules/${mod.slug}`} />}
+                          >
+                            Open
+                            <ExternalLink className="size-3" />
+                          </Button>
+                        )}
+                        {isActive && mod.is_primary_blueprint ? (
+                          <Button variant="outline" size="xs" disabled>
+                            Active (Locked)
+                          </Button>
+                        ) : !isActive && !mod.can_enable_on_plan ? (
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            disabled={busy || !canManage}
+                            onClick={() =>
+                              toggleMutation.mutate({
+                                slug: mod.slug,
+                                enable: true,
+                              })
+                            }
+                          >
+                            Upgrade Plan
+                          </Button>
+                        ) : (
+                          <Button
+                            variant={isActive ? "outline" : "default"}
+                            size="xs"
+                            disabled={busy || !canManage}
+                            onClick={() =>
+                              toggleMutation.mutate({
+                                slug: mod.slug,
+                                enable: !isActive,
+                              })
+                            }
+                          >
+                            {busy && <Loader2 className="size-3 animate-spin" />}
+                            {isActive ? "Disable" : "Install"}
+                          </Button>
+                        )}
+                      </div>
+                    </CardFooter>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        /* Searchable 109-Template Library */
+        <div className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative w-full max-w-sm">
+              <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={`Search ${TEMPLATE_CATALOG.length} templates…`}
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              Showing {filteredTemplates.length} of {TEMPLATE_CATALOG.length}{" "}
+              templates
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "recommended", label: `For ${manifest.sector_label}` },
+                ...TEMPLATE_CATEGORIES.map((c) => ({ id: c, label: c })),
+              ] as Array<{
+                id: "recommended" | "all" | TemplateCategory;
+                label: string;
+              }>
+            ).map((pill) => {
+              const active = categoryFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setCategoryFilter(pill.id)}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] transition-colors ${
+                    active
+                      ? "border-foreground bg-foreground font-medium text-background"
+                      : "border-border bg-transparent text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {filteredTemplates.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border py-14 text-center text-xs text-muted-foreground">
+              No templates match &ldquo;{search}&rdquo;. Try another keyword or
+              switch category.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {filteredTemplates.map((tpl) => {
+                const scopedSlug = buildTenantTemplateSlug(
+                  me?.tenant.id,
+                  tpl.slug
+                );
+                const installed = activeV2Slugs.has(scopedSlug);
+                const busy =
+                  installTemplateMutation.isPending &&
+                  installTemplateMutation.variables?.slug === tpl.slug;
+
+                return (
+                  <Card key={tpl.slug} className="flex flex-col">
+                    <CardHeader className="space-y-3 pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="inline-flex size-9 items-center justify-center rounded-md border border-border bg-muted/40">
+                          <ModuleIcon
+                            name={tpl.icon}
+                            className="size-4 text-foreground"
+                          />
+                        </span>
+                        {installed ? (
+                          <Badge className="gap-1 bg-emerald-600 text-[10px] font-medium text-white hover:bg-emerald-600">
+                            <CheckCircle2 className="size-3" />
+                            Installed
+                          </Badge>
+                        ) : (
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] font-normal"
+                          >
+                            {tpl.category}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        <CardTitle className="text-sm font-medium">
+                          {tpl.title}
+                        </CardTitle>
+                        <CardDescription className="text-xs leading-relaxed">
+                          {tpl.description}
+                        </CardDescription>
+                      </div>
+                    </CardHeader>
+
+                    <CardContent className="mt-auto flex items-center justify-between pt-0 pb-3 text-[11px] text-muted-foreground tabular-nums">
+                      <span>{tpl.statuses.length} stages</span>
+                      <span>{tpl.fields.length} fields</span>
+                    </CardContent>
+
+                    <Separator />
+                    <CardFooter className="flex items-center justify-between py-3">
+                      <span className="text-[11px] text-muted-foreground">
+                        Included
+                      </span>
+                      {installed ? (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          nativeButton={false}
+                          render={<Link href={`/modules/${scopedSlug}`} />}
+                        >
+                          Open
+                          <ExternalLink className="size-3" />
+                        </Button>
+                      ) : (
+                        <Button
+                          size="xs"
+                          disabled={busy || !canManage}
+                          onClick={() => installTemplateMutation.mutate(tpl)}
+                        >
+                          {busy && <Loader2 className="size-3 animate-spin" />}
+                          Install
+                        </Button>
+                      )}
+                    </CardFooter>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

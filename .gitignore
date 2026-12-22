@@ -1,0 +1,20 @@
+# Neon CLI & local env
+.neon
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Node / Next.js
+node_modules/
+apps/web/.next/
+apps/web/out/
+dist/
+
+# Rust
+apps/api/target/
+
+# OS / editor
+.DS_Store
+Thumbs.db

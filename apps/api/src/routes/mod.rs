@@ -1,0 +1,146 @@
+pub mod auth;
+pub mod billing;
+pub mod briefing;
+pub mod connectors;
+pub mod dynamic_modules;
+pub mod health;
+pub mod invitations;
+pub mod leads;
+pub mod marketplace;
+pub mod mcp;
+pub mod me;
+pub mod quotations;
+pub mod safety;
+pub mod tasks;
+pub mod team;
+pub mod tenants;
+pub mod user_views;
+pub mod webhooks;
+
+use axum::routing::{delete, get, patch, post};
+use axum::Router;
+
+use crate::db::AppState;
+
+pub fn build_router(state: AppState) -> Router {
+    Router::new()
+        .route("/health", get(health::get_health))
+        // Auth routes (auth_pool / moduiq_auth ONLY)
+        .route("/auth/register", post(auth::register))
+        .route("/auth/verify-email", post(auth::verify_email))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/refresh", post(auth::refresh))
+        // Onboarding (auth_pool / moduiq_auth)
+        .route("/tenants/onboard", post(tenants::onboard_tenant))
+        // Invitations (create/list/revoke on runtime_pool via with_tenant_tx; accept on auth_pool)
+        .route(
+            "/invitations",
+            post(invitations::create_invitation).get(invitations::list_invitations),
+        )
+        .route("/invitations/accept", post(invitations::accept_invitation))
+        .route("/invitations/{id}", delete(invitations::revoke_invitation))
+        // Dynamic sidebar context (runtime_pool via with_tenant_tx)
+        .route("/me", get(me::get_me))
+        // CRM Leads (runtime_pool via with_tenant_tx)
+        .route("/leads", get(leads::list_leads).post(leads::create_lead))
+        .route("/leads/import", post(leads::import_leads))
+        .route(
+            "/leads/{id}",
+            get(leads::get_lead)
+                .patch(leads::update_lead)
+                .delete(leads::delete_lead),
+        )
+        .route("/leads/{id}/restore", post(leads::restore_lead))
+        // CRM Tasks & Follow-ups (runtime_pool via with_tenant_tx)
+        .route("/tasks", get(tasks::list_tasks).post(tasks::create_task))
+        .route(
+            "/tasks/{id}",
+            patch(tasks::update_task).delete(tasks::delete_task),
+        )
+        .route("/tasks/{id}/restore", post(tasks::restore_task))
+        // Per-(tenant_id, user_id) JSONB layout persistence (runtime_pool via with_tenant_tx)
+        .route(
+            "/user-views/{view_key}",
+            get(user_views::get_user_view).put(user_views::put_user_view),
+        )
+        // Feature Marketplace (runtime_pool via with_tenant_tx)
+        .route("/marketplace", get(marketplace::list_marketplace))
+        .route(
+            "/marketplace/{slug}/toggle",
+            post(marketplace::toggle_module),
+        )
+        // Declarative v2.0 Dynamic Modules & JSONB Records (runtime_pool via with_tenant_tx)
+        .route(
+            "/modules/active/manifests",
+            get(dynamic_modules::list_active_manifests),
+        )
+        .route(
+            "/modules/manifests",
+            post(dynamic_modules::publish_manifest),
+        )
+        .route(
+            "/modules/{slug}/records",
+            get(dynamic_modules::list_records).post(dynamic_modules::create_record),
+        )
+        .route(
+            "/modules/{slug}/records/{id}",
+            patch(dynamic_modules::update_record).delete(dynamic_modules::delete_record),
+        )
+        .route(
+            "/modules/{slug}/records/{id}/restore",
+            post(dynamic_modules::restore_record),
+        )
+        // Team & Roles (runtime_pool via with_tenant_tx)
+        .route("/team", get(team::get_team))
+        .route("/team/roles", post(team::create_role))
+        .route(
+            "/team/roles/{role_id}/permissions",
+            patch(team::set_role_permissions),
+        )
+        .route("/team/members/{user_id}/role", post(team::set_member_role))
+        .route("/team/members/{user_id}", delete(team::revoke_member))
+        // Inbound WhatsApp / Meta Ads / n8n Webhook Receiver (Bearer token leads:write scope)
+        .route("/webhooks/inbound", post(webhooks::inbound_webhook))
+        // Quotations & Payment Tracking (runtime_pool via with_tenant_tx)
+        .route(
+            "/quotations",
+            get(quotations::list_quotations).post(quotations::create_quotation),
+        )
+        .route(
+            "/quotations/{id}",
+            patch(quotations::update_quotation).delete(quotations::delete_quotation),
+        )
+        // Weekly Voice Call Briefing (runtime_pool via with_tenant_tx)
+        .route("/briefing/weekly", get(briefing::get_weekly_briefing))
+        .route("/briefing/weekly/call-now", post(briefing::trigger_weekly_call))
+        // Billing, Quotas & Audit Logs (runtime_pool via with_tenant_tx)
+        .route("/billing", get(billing::get_billing))
+        .route("/audit-logs", get(billing::list_audit_logs))
+        // HITL Safety Approval Queue (runtime_pool via with_tenant_tx)
+        .route("/safety/pending-actions", get(safety::list_pending_actions))
+        .route(
+            "/safety/pending-actions/{id}/resolve",
+            post(safety::resolve_pending_action),
+        )
+        // ModuIQ MCP Server (Streamable HTTP JSON-RPC 2.0 + RFC 9728 metadata + scoped PAT management)
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(mcp::oauth_protected_resource),
+        )
+        .route("/mcp", post(mcp::mcp_handler))
+        .route(
+            "/mcp/tokens",
+            get(mcp::list_tokens).post(mcp::create_token),
+        )
+        .route("/mcp/tokens/{id}", delete(mcp::revoke_token))
+        // Outbound MCP Client & Encrypted Connector Vault (runtime_pool via with_tenant_tx)
+        .route(
+            "/connectors",
+            get(connectors::list_connectors).post(connectors::create_connector),
+        )
+        .route(
+            "/connectors/{id}",
+            patch(connectors::update_connector).delete(connectors::delete_connector),
+        )
+        .with_state(state)
+}
