@@ -1,5 +1,6 @@
 import {
   CheckSquare,
+  FolderOpen,
   Kanban,
   LayoutDashboard,
   LayoutGrid,
@@ -52,6 +53,14 @@ export const NAV_ITEMS: NavItem[] = [
     title: "Quotations",
     href: "/quotes",
     icon: Receipt,
+    section: "workspace",
+    permission: "leads:read",
+    ready: true,
+  },
+  {
+    title: "Documents",
+    href: "/documents",
+    icon: FolderOpen,
     section: "workspace",
     permission: "leads:read",
     ready: true,
