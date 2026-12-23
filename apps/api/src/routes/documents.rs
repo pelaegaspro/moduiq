@@ -349,6 +349,21 @@ pub async fn create_upload_url(
                 .await
                 .map_err(map_sqlx_error)?;
 
+            // Confirm any linked lead exists in the caller's tenant (prevents cross-tenant FK linkage).
+            if let Some(lid) = req.lead_id {
+                let exists: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT id FROM crm.leads WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+                )
+                .bind(lid)
+                .bind(tid)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if exists.is_none() {
+                    return Err(AppError::not_found());
+                }
+            }
+
             // Verify storage quota before inserting metadata row.
             let quota: Option<i64> = sqlx::query_scalar(
                 "SELECT storage_quota_bytes FROM platform.subscriptions WHERE tenant_id = $1",
@@ -472,7 +487,7 @@ pub async fn delete_document(
 
     let affected = with_tenant_tx(&state, uid, tid, move |tx| {
         Box::pin(async move {
-            sqlx::query("SELECT security.require_permission('leads:write')")
+            sqlx::query("SELECT security.require_permission('leads:delete')")
                 .execute(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;

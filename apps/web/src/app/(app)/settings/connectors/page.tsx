@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ProviderLogo } from "@/components/connectors/provider-logo";
 import {
   createConnector,
   deleteConnector,
@@ -27,6 +28,39 @@ const PROVIDER_OPTIONS = [
   { id: "slack", label: "Slack", defaultUrl: "https://mcp.slack.com/mcp" },
   { id: "notion", label: "Notion", defaultUrl: "https://mcp.notion.com/mcp" },
   { id: "linear", label: "Linear", defaultUrl: "https://mcp.linear.app/mcp" },
+  { id: "gmail", label: "Gmail", defaultUrl: "https://gmailmcp.googleapis.com/mcp/v1" },
+  {
+    id: "google_calendar",
+    label: "Google Calendar",
+    defaultUrl: "https://calendarmcp.googleapis.com/mcp/v1",
+  },
+  {
+    id: "google_drive",
+    label: "Google Drive",
+    defaultUrl: "https://drivemcp.googleapis.com/mcp/v1",
+  },
+  {
+    id: "github",
+    label: "GitHub",
+    defaultUrl: "https://api.githubcopilot.com/mcp/",
+  },
+  { id: "hubspot", label: "HubSpot", defaultUrl: "https://mcp.hubspot.com" },
+  {
+    id: "salesforce",
+    label: "Salesforce",
+    defaultUrl: "https://api.salesforce.com/platform/mcp/v1/platform/headless",
+  },
+  { id: "jira", label: "Jira (Atlassian)", defaultUrl: "https://mcp.atlassian.com/v2/mcp" },
+  { id: "asana", label: "Asana", defaultUrl: "https://mcp.asana.com/v2/mcp" },
+  { id: "trello", label: "Trello", defaultUrl: "https://mcp.trello.com/v1" },
+  { id: "stripe", label: "Stripe", defaultUrl: "https://mcp.stripe.com" },
+  { id: "shopify", label: "Shopify", defaultUrl: "https://setup.shopify.com/mcp" },
+  {
+    id: "zapier",
+    label: "Zapier",
+    defaultUrl: "https://mcp.zapier.com/api/v1/connect",
+  },
+  { id: "airtable", label: "Airtable", defaultUrl: "https://mcp.airtable.com/mcp" },
 ];
 
 export default function ConnectorsSettingsPage() {
@@ -109,25 +143,28 @@ export default function ConnectorsSettingsPage() {
                 <Label htmlFor="conn-provider" className="text-xs">
                   Type
                 </Label>
-                <select
-                  id="conn-provider"
-                  value={provider}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setProvider(next);
-                    const opt = PROVIDER_OPTIONS.find((p) => p.id === next);
-                    if (opt && endpointUrl === "https://") {
-                      setEndpointUrl(opt.defaultUrl);
-                    }
-                  }}
-                  className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
-                >
-                  {PROVIDER_OPTIONS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-2">
+                  <ProviderLogo provider={provider} />
+                  <select
+                    id="conn-provider"
+                    value={provider}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setProvider(next);
+                      const opt = PROVIDER_OPTIONS.find((p) => p.id === next);
+                      if (opt && endpointUrl === "https://") {
+                        setEndpointUrl(opt.defaultUrl);
+                      }
+                    }}
+                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                  >
+                    {PROVIDER_OPTIONS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="conn-name" className="text-xs">
@@ -212,6 +249,7 @@ export default function ConnectorsSettingsPage() {
               >
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
+                    <ProviderLogo provider={conn.provider} />
                     <span className="font-medium text-foreground">
                       {conn.display_name}
                     </span>

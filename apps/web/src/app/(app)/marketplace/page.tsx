@@ -37,6 +37,7 @@ import {
   Truck,
   Workflow,
 } from "lucide-react";
+import { BrandLogo } from "@/components/brand-logo";
 import { ModuleIcon } from "@/components/dynamic/widget-registry";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -169,6 +170,19 @@ const ADDON_RECOMMENDED_SECTORS: Record<string, string[]> = {
   ai_knowledge_base: ALL_SECTORS,
   data_sync_hub: ALL_SECTORS,
   emirates_id_ocr: ALL_SECTORS,
+};
+
+/** Add-ons with a clear single brand get the real brand logo. */
+const ADDON_BRAND_LOGOS: Record<string, string> = {
+  google_reviews: "google",
+  whatsapp_ai: "whatsapp",
+  waba_campaigns: "whatsapp",
+  n8n_automations: "n8n",
+  payment_links: "stripe",
+  accounting_sync: "quickbooks",
+  ecommerce_sync: "shopify",
+  esign_contracts: "docusign",
+  email_campaigns: "resend",
 };
 
 function getModuleIcon(slug: string) {
@@ -561,9 +575,16 @@ export default function MarketplacePage() {
                   <Card key={mod.id} className="flex flex-col">
                     <CardHeader className="space-y-3 pb-3">
                       <div className="flex items-start justify-between gap-2">
-                        <span className="inline-flex size-9 items-center justify-center rounded-md border border-border bg-muted/40">
-                          <Icon className="size-4 text-foreground" />
-                        </span>
+                        {ADDON_BRAND_LOGOS[mod.slug] ? (
+                          <BrandLogo
+                            name={ADDON_BRAND_LOGOS[mod.slug]}
+                            className="size-9"
+                          />
+                        ) : (
+                          <span className="inline-flex size-9 items-center justify-center rounded-md border border-border bg-muted/40">
+                            <Icon className="size-4 text-foreground" />
+                          </span>
+                        )}
                         {renderBadge(mod)}
                       </div>
                       <div className="space-y-1">

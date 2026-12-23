@@ -919,7 +919,26 @@ export async function revokeMcpToken(id: string): Promise<void> {
 export interface ConnectorDto {
   id: string;
   tenant_id: string;
-  provider: "slack" | "notion" | "linear" | "n8n" | "custom_mcp" | string;
+  provider:
+    | "slack"
+    | "notion"
+    | "linear"
+    | "n8n"
+    | "custom_mcp"
+    | "gmail"
+    | "google_calendar"
+    | "google_drive"
+    | "github"
+    | "hubspot"
+    | "salesforce"
+    | "jira"
+    | "asana"
+    | "trello"
+    | "stripe"
+    | "shopify"
+    | "zapier"
+    | "airtable"
+    | string;
   display_name: string;
   endpoint_url: string;
   status: "active" | "paused" | "error" | string;

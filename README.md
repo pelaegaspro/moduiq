@@ -2,7 +2,7 @@
 
 WhatsApp & AI-First Operations CRM for UAE/MENA & India SMBs, backed by a modular Feature Marketplace.
 
-> **Current Status:** **Step 1 complete** (monorepo scaffold, guardrails, and specification docs). Application code and pending DB migrations are intentionally deferred to Steps 2–5.
+> **Current Status:** Core build complete. Migrations `000`–`019` are applied on Neon `dev` and `production`. The Rust API (`apps/api`) and Next.js app (`apps/web`) are implemented, and `MODUIQ_ENV=test cargo test` passes.
 
 ---
 
@@ -14,7 +14,7 @@ ModuIQ/
 │   ├── api/                 # Rust API (Axum, sqlx, Tokio, Argon2id, HMAC-SHA256)
 │   └── web/                 # Next.js App Router (TypeScript, Tailwind CSS, shadcn/ui)
 ├── db/
-│   └── migrations/          # Neon PostgreSQL v2.8 SQL migrations (000–005) & helpers
+│   └── migrations/          # Neon PostgreSQL SQL migrations (000–019) & helpers
 ├── docs/
 │   └── PRODUCT_AND_UI_SPEC.md  # Full product vision, UI stack & 10-screen MVP spec
 ├── .env.example             # Safe environment variable template (no real secrets)
@@ -43,13 +43,13 @@ Read [AGENTS.md](./AGENTS.md) and [docs/PRODUCT_AND_UI_SPEC.md](./docs/PRODUCT_A
 ## Local Setup (Prerequisites & Preparation)
 
 ### 1. Required Tools
-- **Rust** (`rustup`, `cargo`, stable toolchain) — for `apps/api` (Step 3+)
-- **Node.js** (LTS 20+ recommended) & `npm` — for `apps/web` (Step 4+)
-- **PostgreSQL client (`psql`)** — for running migrations and verification scripts with `-v ON_ERROR_STOP=1` (Step 2)
+- **Rust** (`rustup`, `cargo`, stable toolchain) — for `apps/api`
+- **Node.js** (LTS 20+ recommended) & `npm` — for `apps/web`
+- **PostgreSQL client (`psql`)** — for running migrations and verification scripts with `-v ON_ERROR_STOP=1`
 - **Neon CLI** (`neon`) — already installed locally for branch management
 
 ### 2. Environment Configuration
-Copy `.env.example` to `.env` once Step 2 provisions your least-privilege role passwords:
+Copy `.env.example` to `.env` and fill in your least-privilege role connection strings:
 
 ```powershell
 Copy-Item .env.example .env
@@ -58,13 +58,34 @@ Copy-Item .env.example .env
 Fill in:
 - `AUTH_DATABASE_URL` — Neon `dev` branch connection string for `moduiq_auth`
 - `RUNTIME_DATABASE_URL` — Neon `dev` branch connection string for `moduiq_runtime`
+- `HMAC_KEY_ID` — key identifier matching the provisioned HMAC key in Postgres
 - `HMAC_SECRET_KEY` — HMAC-SHA256 secret matching `provision_key.sql`
 - `NEXT_PUBLIC_API_URL` — `http://127.0.0.1:8080`
 
 > **Security:** Never place the Neon project owner URL or `moduiq_migrator` credentials in `.env`, `apps/api`, or `apps/web`. Never commit `.env` or `.env.local`.
 
-### 3. Next Steps
-1. **Step 2:** Add `v2.8` SQL files to `db/migrations/`, set login role passwords, run `004`, `005`, and `provision_key.sql` on Neon `dev`, and verify `verify_v2_8.sql` returns 0 rows on checks 1–5.
-2. **Step 3:** Scaffold `apps/api` (Axum + `sqlx`, `auth_pool`, `runtime_pool`, `GET /health`).
-3. **Step 4:** Scaffold `apps/web` (Next.js + Tailwind + `shadcn/ui` + App Shell + `/login`).
-4. **Step 5:** Implement auth, `with_tenant_tx`, onboarding, `/me`, and automated security tests.
+### 3. Running API Integration Tests
+
+The Rust integration tests in `apps/api/tests/security_integration.rs` use the database configured in `.env` and need `MODUIQ_ENV=test` (or `dev`).
+Without it, the register endpoint does not return `dev_verification_token`, and every test fails with "dev verification token missing".
+
+```bash
+cd apps/api
+MODUIQ_ENV=test cargo test --test security_integration
+```
+
+In PowerShell:
+
+```powershell
+cd apps/api
+$env:MODUIQ_ENV = "test"
+cargo test --test security_integration
+```
+
+### 4. Roadmap Status
+1. **Step 1 — Monorepo, guardrails & docs:** complete.
+2. **Step 2 — Database migrations `000`–`019`:** applied on Neon `dev` and `production`.
+3. **Step 3 — Backend core (`apps/api`):** complete (health, auth, RBAC, onboarding, CRM, quotations, documents, dynamic modules, MCP server, marketplace, briefing).
+4. **Step 4 — Frontend core (`apps/web`):** complete (app shell, dashboard, leads, tasks, quotations, documents, studio, marketplace, settings, MCP).
+5. **Step 5 — Auth, RBAC & security tests:** complete (`MODUIQ_ENV=test cargo test` passes).
+6. **Connector catalog:** 17 hosted MCP providers in Settings → Connected Apps (`db/migrations/019_expand_connector_providers.sql`).

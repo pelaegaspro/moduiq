@@ -72,6 +72,8 @@ pub async fn list_pending_actions(
 }
 
 /// Approves or rejects a pending HITL action inside `with_tenant_tx(...)`.
+/// Enforces destructive-action RBAC (`leads:delete` baseline; `tasks:delete` for tasks)
+/// and executes supported actions atomically on approval (fails with 400 on unsupported types).
 pub async fn resolve_pending_action(
     State(state): State<AppState>,
     user: TenantUser,
@@ -86,24 +88,33 @@ pub async fn resolve_pending_action(
     }
 
     let uid = user.user_id;
-    let action = with_tenant_tx(&state, uid, user.tenant_id, move |tx| {
+    let tid = user.tenant_id;
+    let action = with_tenant_tx(&state, uid, tid, move |tx| {
         Box::pin(async move {
-            sqlx::query("SELECT security.require_permission('audit:read')")
-                .execute(&mut **tx)
+            let current: Option<(String, DateTime<Utc>, String, String, Option<String>, Option<String>)> =
+                sqlx::query_as(
+                    "SELECT status, expires_at, action_type, resource_type, resource_id, reason \
+                     FROM security.pending_actions WHERE id = $1 FOR UPDATE",
+                )
+                .bind(action_id)
+                .fetch_optional(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
 
-            let current: Option<(String, DateTime<Utc>, String, String)> = sqlx::query_as(
-                "SELECT status, expires_at, action_type, resource_type \
-                 FROM security.pending_actions WHERE id = $1 FOR UPDATE",
-            )
-            .bind(action_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(map_sqlx_error)?;
-
-            let (status, expires_at, action_type, resource_type) =
+            let (status, expires_at, action_type, resource_type, resource_id, reason) =
                 current.ok_or_else(AppError::not_found)?;
+
+            // Never allow read-only `audit:read` members to approve or reject destructive actions.
+            // The required permission must match the target action type.
+            let required_permission = match action_type.as_str() {
+                "task.soft_delete" => "tasks:delete",
+                _ => "leads:delete",
+            };
+            sqlx::query("SELECT security.require_permission($1)")
+                .bind(required_permission)
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
 
             if status != "pending" {
                 return Err(AppError::conflict("Action has already been resolved."));
@@ -118,6 +129,116 @@ pub async fn resolve_pending_action(
                 .await
                 .map_err(map_sqlx_error)?;
                 return Err(AppError::conflict("Action approval window has expired."));
+            }
+
+            if decision == "approved" {
+                match action_type.as_str() {
+                    "lead.soft_delete" => {
+                        let lid_str = resource_id
+                            .as_deref()
+                            .ok_or_else(|| AppError::bad_request("Missing target lead ID."))?;
+                        let lid = Uuid::parse_str(lid_str)
+                            .map_err(|_| AppError::bad_request("Invalid target lead ID."))?;
+
+                        let lead_row: Option<(String, String, Value)> = sqlx::query_as(
+                            "SELECT full_name, stage, activity_log \
+                             FROM crm.leads WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+                        )
+                        .bind(lid)
+                        .bind(tid)
+                        .fetch_optional(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+
+                        let (lead_name, stage, log_val) =
+                            lead_row.ok_or_else(AppError::not_found)?;
+                        let mut events = log_val.as_array().cloned().unwrap_or_default();
+                        events.push(json!({
+                            "id": Uuid::new_v4(),
+                            "kind": "archived",
+                            "message": reason
+                                .as_deref()
+                                .map(|r| format!("Lead archived via approved request: {r}"))
+                                .unwrap_or_else(|| "Lead archived via approved request".to_string()),
+                            "actor_user_id": uid,
+                            "at": Utc::now().to_rfc3339()
+                        }));
+                        if events.len() > 100 {
+                            events.drain(0..(events.len() - 100));
+                        }
+
+                        sqlx::query(
+                            "UPDATE crm.leads \
+                             SET deleted_at = NOW(), deleted_by = $2, deleted_by_actor_type = 'human', \
+                                 delete_reason = $3, activity_log = $4 \
+                             WHERE id = $1 AND tenant_id = $5 AND deleted_at IS NULL",
+                        )
+                        .bind(lid)
+                        .bind(uid)
+                        .bind(&reason)
+                        .bind(Value::Array(events))
+                        .bind(tid)
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+
+                        sqlx::query(
+                            "SELECT security.write_crm_audit('lead.soft_delete', 'lead', $1, $2, $3)",
+                        )
+                        .bind(lid.to_string())
+                        .bind(json!({
+                            "full_name": lead_name,
+                            "stage": stage,
+                            "via_pending_action": action_id.to_string()
+                        }))
+                        .bind(&reason)
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                    }
+                    "task.soft_delete" => {
+                        let task_str = resource_id
+                            .as_deref()
+                            .ok_or_else(|| AppError::bad_request("Missing target task ID."))?;
+                        let task_id = Uuid::parse_str(task_str)
+                            .map_err(|_| AppError::bad_request("Invalid target task ID."))?;
+
+                        let archived: Option<(String,)> = sqlx::query_as(
+                            "UPDATE crm.tasks \
+                             SET deleted_at = NOW(), deleted_by = $2, deleted_by_actor_type = 'human', \
+                                 delete_reason = $3 \
+                             WHERE id = $1 AND tenant_id = $4 AND deleted_at IS NULL \
+                             RETURNING title",
+                        )
+                        .bind(task_id)
+                        .bind(uid)
+                        .bind(&reason)
+                        .bind(tid)
+                        .fetch_optional(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+
+                        let (title,) = archived.ok_or_else(AppError::not_found)?;
+
+                        sqlx::query(
+                            "SELECT security.write_crm_audit('task.soft_delete', 'task', $1, $2, $3)",
+                        )
+                        .bind(task_id.to_string())
+                        .bind(json!({
+                            "title": title,
+                            "via_pending_action": action_id.to_string()
+                        }))
+                        .bind(&reason)
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                    }
+                    _ => {
+                        return Err(AppError::bad_request(
+                            "Unsupported pending action type cannot be executed.",
+                        ));
+                    }
+                }
             }
 
             let sql = format!(
@@ -142,7 +263,13 @@ pub async fn resolve_pending_action(
             sqlx::query("SELECT security.write_crm_audit($1, 'pending_action', $2, $3, NULL)")
                 .bind(audit_action)
                 .bind(action_id.to_string())
-                .bind(json!({ "action_type": action_type, "resource_type": resource_type, "decision": decision }))
+                .bind(json!({
+                    "action_type": action_type,
+                    "resource_type": resource_type,
+                    "resource_id": resource_id,
+                    "decision": decision,
+                    "executed": decision == "approved"
+                }))
                 .execute(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;

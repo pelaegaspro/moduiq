@@ -5,16 +5,14 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
-  Bot,
   Check,
   Copy,
-  Cpu,
   KeyRound,
   Link2,
   Plug,
-  Terminal,
   Wrench,
 } from "lucide-react";
+import { BrandLogo } from "@/components/brand-logo";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -76,7 +74,7 @@ export default function McpOverviewPage() {
         >
           <div className="flex items-center justify-between font-medium text-foreground">
             <span className="flex items-center gap-2">
-              <Cpu className="size-4 text-primary" />
+              <BrandLogo name="google" />
               Antigravity
             </span>
             <ArrowRight className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
@@ -92,7 +90,7 @@ export default function McpOverviewPage() {
         >
           <div className="flex items-center justify-between font-medium text-foreground">
             <span className="flex items-center gap-2">
-              <Terminal className="size-4 text-primary" />
+              <BrandLogo name="claude_code" />
               Claude Code
             </span>
             <ArrowRight className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
@@ -108,7 +106,7 @@ export default function McpOverviewPage() {
         >
           <div className="flex items-center justify-between font-medium text-foreground">
             <span className="flex items-center gap-2">
-              <Bot className="size-4 text-primary" />
+              <BrandLogo name="google_gemini" />
               Google Gemini / Custom
             </span>
             <ArrowRight className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />

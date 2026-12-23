@@ -20,3 +20,4 @@ apps/api/target/
 # OS / editor
 .DS_Store
 Thumbs.db
+.aider*

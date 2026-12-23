@@ -14,14 +14,30 @@ use moduiq_api::db::{with_signed_context_tx, with_tenant_tx, AppState};
 use moduiq_api::routes;
 use moduiq_api::security::{sign_user_context, DB_CTX_TTL_SECS};
 
-async fn test_state() -> AppState {
+/// Cap on integration tests that hold database pools at the same time.
+/// The database role has a limited connection budget, so 20 parallel tests
+/// exhaust it and fail with `PoolTimedOut`.
+const MAX_CONCURRENT_DB_TESTS: usize = 4;
+
+static DB_TEST_SEMAPHORE: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(MAX_CONCURRENT_DB_TESTS);
+
+/// Returns the shared test state plus a permit. Keep the permit alive for the
+/// whole test (bind it to a variable) so no more than `MAX_CONCURRENT_DB_TESTS`
+/// tests use the database at once.
+async fn test_state() -> (AppState, tokio::sync::SemaphorePermit<'static>) {
+    let permit = DB_TEST_SEMAPHORE
+        .acquire()
+        .await
+        .expect("test semaphore closed");
     if dotenvy::dotenv().is_err() {
         let _ = dotenvy::from_filename("../../.env");
     }
     let config = AppConfig::from_env().expect("valid .env config required for integration tests");
-    AppState::init(config)
+    let state = AppState::init(config)
         .await
-        .expect("failed to initialize dual pools")
+        .expect("failed to initialize dual pools");
+    (state, permit)
 }
 
 async fn send_json(
@@ -132,7 +148,7 @@ async fn onboard(
 
 #[tokio::test]
 async fn test_auth_onboard_me_and_cross_tenant_isolation() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());
 
     let (user_a, _email_a, tok_a_no_tid, _ref_a) = register_verify_login(&app, "iso-a").await;
@@ -215,7 +231,7 @@ async fn test_auth_onboard_me_and_cross_tenant_isolation() {
 
 #[tokio::test]
 async fn test_missing_and_invalid_hmac_rejected_with_zero_rows() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());
 
     let (user_a, _email, tok_a_no_tid, _ref) = register_verify_login(&app, "hmac").await;
@@ -304,7 +320,7 @@ async fn test_missing_and_invalid_hmac_rejected_with_zero_rows() {
 
 #[tokio::test]
 async fn test_refresh_token_rotation_and_reuse_revokes_family() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state);
 
     let (_uid, _email, _access1, refresh1) = register_verify_login(&app, "refresh").await;
@@ -354,7 +370,7 @@ async fn test_refresh_token_rotation_and_reuse_revokes_family() {
 
 #[tokio::test]
 async fn test_concurrent_seat_limit_enforcement_at_limit_minus_one() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());
 
     let (owner_id, _email, tok_no_tid, _ref) = register_verify_login(&app, "seat").await;
@@ -438,7 +454,7 @@ async fn test_concurrent_seat_limit_enforcement_at_limit_minus_one() {
 
 #[tokio::test]
 async fn test_crm_crud_user_views_and_isolation() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());
 
     // Tenant A owner
@@ -631,7 +647,7 @@ async fn test_crm_crud_user_views_and_isolation() {
 
 #[tokio::test]
 async fn test_marketplace_team_billing_and_audit_rbac() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());
 
     let (owner_id, _email_o, tok_o_no_tid, _ref_o) = register_verify_login(&app, "mkt-o").await;
@@ -774,7 +790,7 @@ async fn test_marketplace_team_billing_and_audit_rbac() {
 
 #[tokio::test]
 async fn test_sector_blueprint_onboarding_and_custom_data() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state);
 
     let (_uid, _email, tok_no_tid, _ref) = register_verify_login(&app, "hc-owner").await;
@@ -834,7 +850,7 @@ async fn test_sector_blueprint_onboarding_and_custom_data() {
 
 #[tokio::test]
 async fn test_phase_a_soft_delete_rbac_audit_and_hitl() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());
 
     // 1. Onboard owner workspace (tenant A) + isolated tenant B
@@ -1060,17 +1076,30 @@ async fn test_phase_a_soft_delete_rbac_audit_and_hitl() {
     assert_eq!(bill_s, StatusCode::OK);
     assert_eq!(billing["storage"]["limit"], 524288000);
 
-    // 9. HITL Pending Actions: insert in tenant A, verify cross-tenant isolation & owner approve
+    // 9. HITL Pending Actions: insert real lead.soft_delete in tenant A, verify cross-tenant isolation & execution on approve
+    let (h_st, h_lead) = send_json(
+        &app,
+        Method::POST,
+        "/leads",
+        Some(&owner_tok),
+        Some(json!({ "full_name": "HITL Archive Target", "source": "whatsapp", "stage": "new" })),
+    )
+    .await;
+    assert_eq!(h_st, StatusCode::CREATED);
+    let h_lead_id = h_lead["id"].as_str().unwrap().to_string();
+    let h_lead_id_for_db = h_lead_id.clone();
+
     let pending_id: Uuid = with_tenant_tx(&state, owner_uid, tenant_a, move |tx| {
         Box::pin(async move {
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO security.pending_actions \
                  (tenant_id, requested_by, actor_type, action_type, resource_type, resource_id, payload_json, payload_hash, reason, expires_at) \
-                 VALUES ($1, $2, 'ai_agent', 'lead.bulk_archive', 'lead', 'batch-1', '{\"count\":2}'::jsonb, repeat('a', 64), 'AI cleanup proposal', NOW() + INTERVAL '1 hour') \
+                 VALUES ($1, $2, 'ai_agent', 'lead.soft_delete', 'lead', $3, '{}'::jsonb, repeat('a', 64), 'AI cleanup proposal', NOW() + INTERVAL '1 hour') \
                  RETURNING id",
             )
             .bind(tenant_a)
             .bind(owner_uid)
+            .bind(&h_lead_id_for_db)
             .fetch_one(&mut **tx)
             .await
             .unwrap();
@@ -1096,7 +1125,7 @@ async fn test_phase_a_soft_delete_rbac_audit_and_hitl() {
     .await;
     assert_eq!(mem_pend, StatusCode::FORBIDDEN);
 
-    // Owner approves pending action
+    // Owner approves pending action -> actually soft-deletes the targeted lead
     let (app_s, resolved) = send_json(
         &app,
         Method::POST,
@@ -1107,6 +1136,16 @@ async fn test_phase_a_soft_delete_rbac_audit_and_hitl() {
     .await;
     assert_eq!(app_s, StatusCode::OK, "resolve failed: {resolved}");
     assert_eq!(resolved["status"], "approved");
+
+    let (gone_s, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/leads/{h_lead_id}"),
+        Some(&owner_tok),
+        None,
+    )
+    .await;
+    assert_eq!(gone_s, StatusCode::NOT_FOUND, "approved HITL lead.soft_delete must archive lead");
 
     // Double resolve returns 409 Conflict
     let (dup_s, _) = send_json(
@@ -1122,7 +1161,7 @@ async fn test_phase_a_soft_delete_rbac_audit_and_hitl() {
 
 #[tokio::test]
 async fn test_phase_b_dynamic_modules_isolation_and_validation() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());
 
     let (a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "pb-a").await;
@@ -1299,7 +1338,7 @@ async fn test_phase_b_dynamic_modules_isolation_and_validation() {
 
 #[tokio::test]
 async fn test_phase_c_mcp_server_auth_scopes_and_hitl() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state);
 
     let (_a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "pc-a").await;
@@ -1497,7 +1536,7 @@ async fn test_phase_c_mcp_server_auth_scopes_and_hitl() {
 
 #[tokio::test]
 async fn test_phase_d_connectors_vault_ssrf_and_isolation() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());
 
     let (a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "pd-a").await;
@@ -1555,6 +1594,46 @@ async fn test_phase_d_connectors_vault_ssrf_and_isolation() {
     assert!(!list_a.to_string().contains(raw_secret));
     assert_eq!(list_a[0]["has_secret"], true);
 
+    // 2b. New provider from migration 019 (hubspot) is accepted and listed
+    let (hs_st, hs_body) = send_json(
+        &app,
+        Method::POST,
+        "/connectors",
+        Some(&a_tok),
+        Some(json!({
+            "provider": "hubspot",
+            "display_name": "Dubai CRM HubSpot",
+            "endpoint_url": "https://mcp.hubspot.com",
+            "enabled_tools": ["hubspot_search_contacts"]
+        })),
+    )
+    .await;
+    assert_eq!(hs_st, StatusCode::CREATED, "create hubspot connector failed: {hs_body}");
+    assert_eq!(hs_body["provider"], "hubspot");
+    let hubspot_id = hs_body["id"].as_str().unwrap().to_string();
+
+    // Removed placeholder providers (whatsapp, microsoft_teams, outlook) are rejected
+    for gone in ["whatsapp", "microsoft_teams", "outlook"] {
+        let (st, _) = send_json(
+            &app,
+            Method::POST,
+            "/connectors",
+            Some(&a_tok),
+            Some(json!({
+                "provider": gone,
+                "display_name": "Removed Provider",
+                "endpoint_url": "https://example.com/mcp"
+            })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "provider should be rejected: {gone}");
+    }
+
+    let (_, list_a2) = send_json(&app, Method::GET, "/connectors", Some(&a_tok), None).await;
+    let listed = list_a2.as_array().unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().any(|c| c["provider"] == "hubspot"));
+
     // 4. moduiq_runtime CANNOT SELECT from integrations.connection_secrets directly
     let sec_err = with_tenant_tx(&state, a_uid, tenant_a, move |tx| {
         Box::pin(async move {
@@ -1594,11 +1673,20 @@ async fn test_phase_d_connectors_vault_ssrf_and_isolation() {
     )
     .await;
     assert_eq!(del_a, StatusCode::NO_CONTENT);
+    let (del_hs, _) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/connectors/{hubspot_id}"),
+        Some(&a_tok),
+        None,
+    )
+    .await;
+    assert_eq!(del_hs, StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
 async fn test_mcp_agent_creates_custom_screen_and_record() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state);
 
     let (_a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "sc-a").await;
@@ -1735,7 +1823,7 @@ async fn test_mcp_agent_creates_custom_screen_and_record() {
 
 #[tokio::test]
 async fn test_ten_sector_auto_installed_builtin_screens() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state);
 
     // 1. Onboard an E-commerce tenant -> auto-installs cod_ndr_tracker, NOT blueprints or other sectors
@@ -1849,7 +1937,7 @@ async fn test_ten_sector_auto_installed_builtin_screens() {
 
 #[tokio::test]
 async fn test_custom_role_creation_and_rbac() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state);
 
     let (_uid, _email, tok_no_tid, _ref) = register_verify_login(&app, "role-own").await;
@@ -2002,7 +2090,7 @@ async fn test_custom_role_creation_and_rbac() {
 
 #[tokio::test]
 async fn test_bulk_import_leads_dedupe_and_isolation() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state);
 
     let (_a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "imp-a").await;
@@ -2100,7 +2188,7 @@ async fn test_bulk_import_leads_dedupe_and_isolation() {
 
 #[tokio::test]
 async fn test_weekly_briefing_and_ssrf_guard() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state);
 
     let (_a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "brf-a").await;
@@ -2178,7 +2266,7 @@ async fn test_weekly_briefing_and_ssrf_guard() {
 
 #[tokio::test]
 async fn test_quotations_tax_payment_and_isolation() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());
 
     let (a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "qt-a").await;
@@ -2270,7 +2358,7 @@ async fn test_quotations_tax_payment_and_isolation() {
 
 #[tokio::test]
 async fn test_inbound_whatsapp_webhook_upsert_and_isolation() {
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state);
 
     let (_a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "wh-a").await;
@@ -2381,7 +2469,7 @@ async fn test_inbound_whatsapp_webhook_upsert_and_isolation() {
 #[tokio::test]
 async fn test_documents_presign_quota_and_isolation() {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();
-    let state = test_state().await;
+    let (state, _permit) = test_state().await;
     let app = routes::build_router(state);
 
     let (_a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "doc-a").await;
@@ -2487,5 +2575,209 @@ async fn test_documents_presign_quota_and_isolation() {
         )
         .await;
         assert_eq!(a_del, StatusCode::NO_CONTENT);
+    }
+}
+
+#[tokio::test]
+async fn test_p0_security_regressions() {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+
+    let (state, _permit) = test_state().await;
+    let app = routes::build_router(state.clone());
+
+    let (a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "p0-a").await;
+    let (tenant_a, a_tok) = onboard(&app, &a_tok_no_tid, "p0-a", "healthcare").await;
+
+    let (_b_uid, _b_email, b_tok_no_tid, _b_ref) = register_verify_login(&app, "p0-b").await;
+    let (tenant_b, b_tok) = onboard(&app, &b_tok_no_tid, "p0-b", "ecommerce").await;
+
+    // (a) Briefing webhook signature must use derived per-tenant key, NOT raw master HMAC key
+    let body = br#"{"event":"moduiq.weekly_voice_briefing"}"#;
+    let sig_a = routes::briefing::sign_briefing_payload(&state.config.hmac_secret_bytes, tenant_a, body);
+    let sig_b = routes::briefing::sign_briefing_payload(&state.config.hmac_secret_bytes, tenant_b, body);
+    let mut raw_mac = <Hmac<Sha256> as Mac>::new_from_slice(&state.config.hmac_secret_bytes).unwrap();
+    raw_mac.update(body);
+    let raw_sig = hex::encode(raw_mac.finalize().into_bytes());
+    assert_ne!(sig_a, raw_sig, "briefing signature must NOT match raw master HMAC key");
+    assert_ne!(sig_a, sig_b, "briefing signature key must be tenant-separated");
+
+    // (b) audit:read-only custom role gets 403 on HITL resolve; owner approve executes soft-delete; unsupported returns 400
+    let (r_st, role) = send_json(
+        &app,
+        Method::POST,
+        "/team/roles",
+        Some(&a_tok),
+        Some(json!({ "name": "Read Only Auditor", "permission_codes": ["tenant:read", "audit:read", "leads:read", "leads:write"] })),
+    )
+    .await;
+    assert_eq!(r_st, StatusCode::CREATED, "role create failed: {role}");
+    let auditor_role_id = role["id"].as_str().unwrap().to_string();
+
+    let (_aud_uid, aud_email, aud_tok_no_tid, _aud_ref) = register_verify_login(&app, "p0-aud").await;
+    let (inv_s, inv) = send_json(
+        &app,
+        Method::POST,
+        "/invitations",
+        Some(&a_tok),
+        Some(json!({ "email": aud_email, "role_id": auditor_role_id })),
+    )
+    .await;
+    assert_eq!(inv_s, StatusCode::CREATED, "invite failed: {inv}");
+    let (acc_s, acc) = send_json(
+        &app,
+        Method::POST,
+        "/invitations/accept",
+        Some(&aud_tok_no_tid),
+        Some(json!({ "token": inv["dev_invite_token"] })),
+    )
+    .await;
+    assert_eq!(acc_s, StatusCode::OK, "accept failed: {acc}");
+    let aud_tok = acc["access_token"].as_str().unwrap().to_string();
+
+    // Create a lead in Tenant A and queue a real lead.soft_delete + an unsupported action
+    let (l_st, lead_a) = send_json(
+        &app,
+        Method::POST,
+        "/leads",
+        Some(&a_tok),
+        Some(json!({ "full_name": "Queued Archive Lead", "source": "whatsapp", "stage": "new" })),
+    )
+    .await;
+    assert_eq!(l_st, StatusCode::CREATED);
+    let lead_a_id = lead_a["id"].as_str().unwrap().to_string();
+    let lead_a_for_db = lead_a_id.clone();
+
+    let (ok_action_id, bad_action_id): (Uuid, Uuid) = with_tenant_tx(&state, a_uid, tenant_a, move |tx| {
+        Box::pin(async move {
+            let ok_id: Uuid = sqlx::query_scalar(
+                "INSERT INTO security.pending_actions \
+                 (tenant_id, requested_by, actor_type, action_type, resource_type, resource_id, payload_json, payload_hash, reason, expires_at) \
+                 VALUES ($1, $2, 'mcp_client', 'lead.soft_delete', 'lead', $3, '{}'::jsonb, repeat('b', 64), 'P0 test archive', NOW() + INTERVAL '1 hour') \
+                 RETURNING id",
+            )
+            .bind(tenant_a)
+            .bind(a_uid)
+            .bind(&lead_a_for_db)
+            .fetch_one(&mut **tx)
+            .await
+            .unwrap();
+
+            let bad_id: Uuid = sqlx::query_scalar(
+                "INSERT INTO security.pending_actions \
+                 (tenant_id, requested_by, actor_type, action_type, resource_type, resource_id, payload_json, payload_hash, reason, expires_at) \
+                 VALUES ($1, $2, 'ai_agent', 'lead.unsupported_op', 'lead', 'x', '{}'::jsonb, repeat('c', 64), 'Unsupported', NOW() + INTERVAL '1 hour') \
+                 RETURNING id",
+            )
+            .bind(tenant_a)
+            .bind(a_uid)
+            .fetch_one(&mut **tx)
+            .await
+            .unwrap();
+
+            Ok((ok_id, bad_id))
+        })
+    })
+    .await
+    .unwrap();
+
+    // audit:read-only auditor gets 403 Forbidden
+    let (aud_res, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/safety/pending-actions/{ok_action_id}/resolve"),
+        Some(&aud_tok),
+        Some(json!({ "decision": "approved" })),
+    )
+    .await;
+    assert_eq!(aud_res, StatusCode::FORBIDDEN, "audit:read-only role must not approve HITL actions");
+
+    // Unsupported action type fails with 400 Bad Request (stays pending)
+    let (bad_st, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/safety/pending-actions/{bad_action_id}/resolve"),
+        Some(&a_tok),
+        Some(json!({ "decision": "approved" })),
+    )
+    .await;
+    assert_eq!(bad_st, StatusCode::BAD_REQUEST, "unsupported action type must be rejected");
+
+    // Owner approving lead.soft_delete actually soft-deletes the lead
+    let (own_res, resolved) = send_json(
+        &app,
+        Method::POST,
+        &format!("/safety/pending-actions/{ok_action_id}/resolve"),
+        Some(&a_tok),
+        Some(json!({ "decision": "approved" })),
+    )
+    .await;
+    assert_eq!(own_res, StatusCode::OK, "owner resolve failed: {resolved}");
+    assert_eq!(resolved["status"], "approved");
+
+    let (get_deleted, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/leads/{lead_a_id}"),
+        Some(&a_tok),
+        None,
+    )
+    .await;
+    assert_eq!(get_deleted, StatusCode::NOT_FOUND, "approved HITL action must soft-delete the lead");
+
+    // (c) Attaching a document to another tenant's lead_id returns 404; leads:write-only cannot delete documents
+    let (bl_st, lead_b) = send_json(
+        &app,
+        Method::POST,
+        "/leads",
+        Some(&b_tok),
+        Some(json!({ "full_name": "Tenant B Lead", "source": "whatsapp", "stage": "new" })),
+    )
+    .await;
+    assert_eq!(bl_st, StatusCode::CREATED);
+    let lead_b_id = lead_b["id"].as_str().unwrap();
+
+    if std::env::var("AWS_ENDPOINT_URL_S3").is_ok() {
+        let (x_doc, _) = send_json(
+            &app,
+            Method::POST,
+            "/documents/upload-url",
+            Some(&a_tok),
+            Some(json!({
+                "lead_id": lead_b_id,
+                "file_name": "hijack.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 1024,
+                "doc_type": "General Document"
+            })),
+        )
+        .await;
+        assert_eq!(x_doc, StatusCode::NOT_FOUND, "cross-tenant lead_id must return 404 on document upload-url");
+
+        let (d_st, doc_ok) = send_json(
+            &app,
+            Method::POST,
+            "/documents/upload-url",
+            Some(&a_tok),
+            Some(json!({
+                "file_name": "auditor-check.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 1024,
+                "doc_type": "General Document"
+            })),
+        )
+        .await;
+        assert_eq!(d_st, StatusCode::CREATED);
+        let doc_ok_id = doc_ok["document"]["id"].as_str().unwrap();
+
+        let (aud_del, _) = send_json(
+            &app,
+            Method::DELETE,
+            &format!("/documents/{doc_ok_id}"),
+            Some(&aud_tok),
+            None,
+        )
+        .await;
+        assert_eq!(aud_del, StatusCode::FORBIDDEN, "leads:write-only role must not delete documents");
     }
 }

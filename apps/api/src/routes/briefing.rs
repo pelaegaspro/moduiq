@@ -7,6 +7,7 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Sha256;
+use uuid::Uuid;
 
 use crate::db::{with_tenant_tx, AppState};
 use crate::error::{map_sqlx_error, AppError};
@@ -63,6 +64,27 @@ pub struct TriggerCallResponse {
     pub webhook_status: u16,
     pub spoken_script: String,
     pub dispatched_at: String,
+}
+
+/// Derive a domain- and tenant-separated HMAC-SHA256 signing key for outbound
+/// voice briefing webhooks so the master DB-context key is never exposed in signatures.
+pub fn derive_briefing_webhook_key(master_hmac_secret: &[u8], tenant_id: Uuid) -> [u8; 32] {
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(master_hmac_secret)
+        .expect("HMAC accepts any key length");
+    mac.update(b"moduiq:briefing-webhook:v1:");
+    mac.update(tenant_id.as_bytes());
+    let out = mac.finalize().into_bytes();
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&out[..32]);
+    key
+}
+
+pub fn sign_briefing_payload(master_hmac_secret: &[u8], tenant_id: Uuid, body: &[u8]) -> String {
+    let derived = derive_briefing_webhook_key(master_hmac_secret, tenant_id);
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(&derived)
+        .expect("HMAC accepts any key length");
+    mac.update(body);
+    hex::encode(mac.finalize().into_bytes())
 }
 
 fn format_spoken_aed(v: f64) -> String {
@@ -278,10 +300,7 @@ pub async fn trigger_weekly_call(
     });
     let body_bytes = serde_json::to_vec(&payload).map_err(|_| AppError::internal())?;
 
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(&state.config.hmac_secret_bytes)
-        .map_err(|_| AppError::internal())?;
-    mac.update(&body_bytes);
-    let sig_hex = hex::encode(mac.finalize().into_bytes());
+    let sig_hex = sign_briefing_payload(&state.config.hmac_secret_bytes, user.tenant_id, &body_bytes);
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))

@@ -23,7 +23,26 @@ use crate::extractors::TenantUser;
 
 type HmacSha256 = Hmac<Sha256>;
 
-const VALID_PROVIDERS: &[&str] = &["slack", "notion", "linear", "n8n", "custom_mcp"];
+const VALID_PROVIDERS: &[&str] = &[
+    "slack",
+    "notion",
+    "linear",
+    "n8n",
+    "custom_mcp",
+    "gmail",
+    "google_calendar",
+    "google_drive",
+    "github",
+    "hubspot",
+    "salesforce",
+    "jira",
+    "asana",
+    "trello",
+    "stripe",
+    "shopify",
+    "zapier",
+    "airtable",
+];
 const VALID_STATUSES: &[&str] = &["active", "paused", "error"];
 
 #[derive(Debug, Serialize)]

@@ -6,17 +6,15 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
-  Bot,
   Check,
   CheckCircle2,
   Copy,
-  Cpu,
   Loader2,
   Lock,
   ShieldCheck,
-  Terminal,
   X,
 } from "lucide-react";
+import { BrandLogo } from "@/components/brand-logo";
 import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
@@ -48,7 +46,7 @@ interface AgentPreset {
   name: string;
   subtitle: string;
   defaultAccess: AccessLevelId;
-  icon: React.ComponentType<{ className?: string }>;
+  brand: string;
 }
 
 type AccessLevelId = "read" | "write" | "full";
@@ -59,28 +57,28 @@ const AGENT_PRESETS: AgentPreset[] = [
     name: "Antigravity",
     subtitle: "Connect directly as a workspace agent",
     defaultAccess: "full",
-    icon: Cpu,
+    brand: "google",
   },
   {
     id: "claude_code",
     name: "Claude Code",
     subtitle: "Connect Claude CLI or Desktop",
     defaultAccess: "full",
-    icon: Terminal,
+    brand: "claude_code",
   },
   {
     id: "google_gemini",
     name: "Google Gemini / AI",
     subtitle: "Connect a cloud AI agent",
     defaultAccess: "write",
-    icon: Bot,
+    brand: "google_gemini",
   },
   {
     id: "cursor",
     name: "Cursor / Custom Agent",
     subtitle: "Connect any compatible AI tool",
     defaultAccess: "write",
-    icon: ArrowLeftRight,
+    brand: "cursor",
   },
 ];
 
@@ -258,9 +256,9 @@ function AuthorizePortalInner() {
                   <BrandMark />
                 </div>
                 <ArrowLeftRight className="size-4 text-muted-foreground" />
-                <div className="flex size-11 items-center justify-center rounded-xl border border-primary/30 bg-primary/10 text-primary">
-                  <Bot className="size-5" />
-                </div>
+                <span className="inline-flex size-11 items-center justify-center rounded-xl border border-primary/30 bg-primary/10">
+                  <BrandLogo name={activeAgent.brand} className="size-8" />
+                </span>
               </div>
 
               <div className="space-y-1">
@@ -298,7 +296,8 @@ function AuthorizePortalInner() {
                             : "border-border hover:bg-muted/40"
                         )}
                       >
-                        <div className="text-xs font-semibold text-foreground">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                          <BrandLogo name={preset.brand} />
                           {preset.name}
                         </div>
                         <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">

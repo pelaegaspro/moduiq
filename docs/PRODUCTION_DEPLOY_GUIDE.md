@@ -1,6 +1,6 @@
 # ModuIQ — Production Go-Live Runbook
 
-All migrations (`000`–`018`) and the private `moduiq-documents` storage bucket are already provisioned and verified on Neon `production` (`br-delicate-scene-bgug0tqy`).
+All migrations (`000`–`019`) and the private `moduiq-documents` storage bucket are already provisioned and verified on Neon `production` (`br-delicate-scene-bgug0tqy`).
 
 ## 1. Provision Production Credentials (Out-of-Band)
 1. **Database login-role passwords** (run as `neondb_owner` on Neon `production`):

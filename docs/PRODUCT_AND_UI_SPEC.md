@@ -18,10 +18,10 @@ Meta Ads / WhatsApp Lead Ingestion (via n8n webhooks)
 
 - **Database:** Neon PostgreSQL (`AWS Europe - Frankfurt`)
   - **Project ID:** `holy-mud-37631755`
-  - **Target Branch:** `dev`
+  - **Target Branch:** `dev` (integration tests), `production`
   - **Schema Version:** `v2.8`
-  - **Already Executed on `dev`:** Migrations `000`–`003`
-  - **Pending (Step 2):** `004`, `005`, `provision_key.sql`, and `verify_v2_8.sql` (must return 0 rows on checks 1–5)
+  - **Executed on `dev` and `production`:** Migrations `000`–`019`
+  - **Roles:** `moduiq_auth` for `auth_pool`, `moduiq_runtime` for `runtime_pool`
 - **Automations:** Self-hosted **n8n** (Meta Ads / WhatsApp ingestion webhooks & follow-up workflows)
 - **File Storage:** **Cloudflare R2** (documents, attachments, invoice PDFs)
 
@@ -32,7 +32,7 @@ Meta Ads / WhatsApp Lead Ingestion (via n8n webhooks)
 ### Layout
 - `apps/api` — **Rust** (Axum, `sqlx`, Tokio, Argon2id, HMAC-SHA256)
 - `apps/web` — **Next.js** (App Router, TypeScript, Tailwind CSS)
-- `db/migrations` — Neon PostgreSQL SQL migrations (`v2.8`: `000`–`005` + helper scripts)
+- `db/migrations` — Neon PostgreSQL SQL migrations (`000`–`019` + helper scripts)
 - `docs/` — Product, UI, and architecture documentation
 
 ### Frontend UI Stack (`apps/web`, 100% Open-Source)
@@ -84,11 +84,11 @@ See root [AGENTS.md](../AGENTS.md) for the authoritative engineering rules:
 
 1. **Step 1 — Monorepo, Guardrails & Docs** *(Complete)*
    - Create `apps/api`, `apps/web`, `db/migrations`, `docs/`, root `AGENTS.md`, `.env.example`, `docs/PRODUCT_AND_UI_SPEC.md`, and `README.md`.
-2. **Step 2 — Finish Phase 1A DB** *(Next)*
+2. **Step 2 — Finish Phase 1A DB** *(Complete)*
    - Place `v2.8` SQL files into `db/migrations/`, configure passwords for the 4 login roles, execute `004`, `005`, and `provision_key.sql` on Neon `dev`, and confirm `verify_v2_8.sql` returns 0 rows on checks 1–5.
-3. **Step 3 — Backend Core (`apps/api`)**
+3. **Step 3 — Backend Core (`apps/api`)** *(Complete)*
    - Scaffold Rust Axum + `sqlx` (`auth_pool`, `runtime_pool`), structured errors, and `GET /health`.
-4. **Step 4 — Frontend Core (`apps/web`)**
+4. **Step 4 — Frontend Core (`apps/web`)** *(Complete)*
    - Initialize Next.js (App Router, TypeScript, Tailwind CSS), install `shadcn/ui`, `lucide-react`, `@tanstack/react-table`, `@tanstack/react-query`, `@dnd-kit/*`, and `recharts`, build the App Shell (`Sidebar` + `Topbar` + `Cmd/Ctrl + K`) and `/login` skeleton.
-5. **Step 5 — Auth, RBAC & Integration Tests**
+5. **Step 5 — Auth, RBAC & Integration Tests** *(Complete)*
    - Implement `/auth/*`, `with_tenant_tx`, `/tenants/onboard`, `/me` (dynamic sidebar permissions + active modules), and automated security tests.
