@@ -1160,6 +1160,85 @@ async fn test_phase_a_soft_delete_rbac_audit_and_hitl() {
 }
 
 #[tokio::test]
+async fn test_expired_pending_action_commits_expired_status_and_returns_conflict() {
+    let (state, _permit) = test_state().await;
+    let app = routes::build_router(state.clone());
+
+    let (owner_uid, _email, tok_no_tid, _ref) = register_verify_login(&app, "exp-own").await;
+    let (tenant_a, owner_tok) = onboard(&app, &tok_no_tid, "exp-a", "logistics").await;
+
+    let (l_st, lead) = send_json(
+        &app,
+        Method::POST,
+        "/leads",
+        Some(&owner_tok),
+        Some(json!({ "full_name": "Expiry Target", "source": "whatsapp", "stage": "new" })),
+    )
+    .await;
+    assert_eq!(l_st, StatusCode::CREATED, "create lead failed: {lead}");
+    let lead_id = lead["id"].as_str().unwrap().to_string();
+    let lead_id_for_db = lead_id.clone();
+
+    let expired_id: Uuid = with_tenant_tx(&state, owner_uid, tenant_a, move |tx| {
+        Box::pin(async move {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO security.pending_actions \
+                 (tenant_id, requested_by, actor_type, action_type, resource_type, resource_id, payload_json, payload_hash, reason, expires_at) \
+                 VALUES ($1, $2, 'ai_agent', 'lead.soft_delete', 'lead', $3, '{}'::jsonb, repeat('b', 64), 'Expired cleanup proposal', NOW() - INTERVAL '1 minute') \
+                 RETURNING id",
+            )
+            .bind(tenant_a)
+            .bind(owner_uid)
+            .bind(&lead_id_for_db)
+            .fetch_one(&mut **tx)
+            .await
+            .unwrap();
+            Ok(id)
+        })
+    })
+    .await
+    .unwrap();
+
+    // Approving an expired action returns 409 Conflict and performs no delete.
+    let (exp_s, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/safety/pending-actions/{expired_id}/resolve"),
+        Some(&owner_tok),
+        Some(json!({ "decision": "approved" })),
+    )
+    .await;
+    assert_eq!(exp_s, StatusCode::CONFLICT, "expired action must return 409 Conflict");
+
+    let (still_s, _) = send_json(
+        &app,
+        Method::GET,
+        &format!("/leads/{lead_id}"),
+        Some(&owner_tok),
+        None,
+    )
+    .await;
+    assert_eq!(still_s, StatusCode::OK, "expired action must not archive the lead");
+
+    // The 'expired' status update must be committed (not rolled back).
+    let status: String = with_tenant_tx(&state, owner_uid, tenant_a, move |tx| {
+        Box::pin(async move {
+            let s: String = sqlx::query_scalar(
+                "SELECT status FROM security.pending_actions WHERE id = $1",
+            )
+            .bind(expired_id)
+            .fetch_one(&mut **tx)
+            .await
+            .unwrap();
+            Ok(s)
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(status, "expired", "expired status must persist after 409 Conflict");
+}
+
+#[tokio::test]
 async fn test_phase_b_dynamic_modules_isolation_and_validation() {
     let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());

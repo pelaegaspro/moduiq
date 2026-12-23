@@ -128,7 +128,9 @@ pub async fn resolve_pending_action(
                 .execute(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
-                return Err(AppError::conflict("Action approval window has expired."));
+                // Return the conflict as an inner error so this transaction commits the
+                // 'expired' status update before the handler replies 409 Conflict.
+                return Ok(Err(AppError::conflict("Action approval window has expired.")));
             }
 
             if decision == "approved" {
@@ -274,10 +276,10 @@ pub async fn resolve_pending_action(
                 .await
                 .map_err(map_sqlx_error)?;
 
-            Ok(updated)
+            Ok(Ok(updated))
         })
     })
     .await?;
 
-    Ok(Json(action))
+    Ok(Json(action?))
 }
