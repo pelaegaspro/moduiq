@@ -14,7 +14,7 @@ import {
 interface ToolDoc {
   title: string;
   widget: "Pipeline" | "Tasks" | "Custom Screens";
-  mode: "Read" | "Create" | "Needs Approval";
+  mode: "Read" | "Create" | "Update" | "Needs Approval";
   description: string;
 }
 
@@ -39,6 +39,20 @@ const TOOLS_CATALOG: ToolDoc[] = [
     description: "Add a new lead or inquiry directly into your pipeline.",
   },
   {
+    title: "Edit record",
+    widget: "Pipeline",
+    mode: "Update",
+    description:
+      "Update contact fields, source, notes, or deal value on an active lead.",
+  },
+  {
+    title: "Move stage",
+    widget: "Pipeline",
+    mode: "Update",
+    description:
+      "Move an active lead to another pipeline stage and log the change.",
+  },
+  {
     title: "Archive record request",
     widget: "Pipeline",
     mode: "Needs Approval",
@@ -56,6 +70,12 @@ const TOOLS_CATALOG: ToolDoc[] = [
     widget: "Tasks",
     mode: "Create",
     description: "Schedule a new follow-up linked to a contact or deal.",
+  },
+  {
+    title: "Complete task",
+    widget: "Tasks",
+    mode: "Update",
+    description: "Mark a follow-up task as done.",
   },
   {
     title: "List custom screens",
@@ -142,7 +162,7 @@ export default function McpToolsPage() {
                     variant={
                       tool.mode === "Needs Approval"
                         ? "destructive"
-                        : tool.mode === "Create"
+                        : tool.mode === "Create" || tool.mode === "Update"
                           ? "default"
                           : "secondary"
                     }

@@ -1614,6 +1614,310 @@ async fn test_phase_c_mcp_server_auth_scopes_and_hitl() {
 }
 
 #[tokio::test]
+async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
+    let (state, _permit) = test_state().await;
+    let app = routes::build_router(state.clone());
+
+    let (owner_uid, _email, a_tok_no_tid, _ref) = register_verify_login(&app, "mcpw-a").await;
+    let (tenant_a, a_tok) = onboard(&app, &a_tok_no_tid, "mcpw-a", "logistics").await;
+
+    let (_b_uid, _b_email, b_tok_no_tid, _b_ref) = register_verify_login(&app, "mcpw-b").await;
+    let (_tenant_b, b_tok) = onboard(&app, &b_tok_no_tid, "mcpw-b", "education").await;
+
+    // Tenant B lead that Tenant A's token must never touch
+    let (bs, b_lead) = send_json(
+        &app,
+        Method::POST,
+        "/leads",
+        Some(&b_tok),
+        Some(json!({ "full_name": "Tenant B Protected Lead", "source": "manual" })),
+    )
+    .await;
+    assert_eq!(bs, StatusCode::CREATED);
+    let b_lead_id = b_lead["id"].as_str().unwrap().to_string();
+
+    // Tenant A lead + task
+    let (ls, lead) = send_json(
+        &app,
+        Method::POST,
+        "/leads",
+        Some(&a_tok),
+        Some(json!({ "full_name": "Original Lead", "source": "whatsapp", "stage": "new" })),
+    )
+    .await;
+    assert_eq!(ls, StatusCode::CREATED);
+    let lead_id = lead["id"].as_str().unwrap().to_string();
+
+    let (ts, task) = send_json(
+        &app,
+        Method::POST,
+        "/tasks",
+        Some(&a_tok),
+        Some(json!({ "lead_id": lead_id, "title": "Call the lead", "priority": "high" })),
+    )
+    .await;
+    assert_eq!(ts, StatusCode::CREATED);
+    let task_id = task["id"].as_str().unwrap().to_string();
+
+    // 1. Read-only token must not list or call the new write tools
+    let (ro_s, ro_body) = send_json(
+        &app,
+        Method::POST,
+        "/mcp/tokens",
+        Some(&a_tok),
+        Some(json!({ "name": "RO Update Check", "scopes": ["leads:read", "tasks:read"] })),
+    )
+    .await;
+    assert_eq!(ro_s, StatusCode::CREATED);
+    let ro_token = ro_body["token"].as_str().unwrap().to_string();
+
+    let (_, ro_tools) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&ro_token),
+        Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })),
+    )
+    .await;
+    let ro_names: Vec<&str> = ro_tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    for hidden in ["update_lead", "move_lead_stage", "complete_task"] {
+        assert!(!ro_names.contains(&hidden), "read-only token must not list {hidden}");
+    }
+    for (i, (tool, args)) in [
+        ("update_lead", json!({ "id": lead_id, "full_name": "Nope" })),
+        ("move_lead_stage", json!({ "lead_id": lead_id, "stage": "won" })),
+        ("complete_task", json!({ "task_id": task_id })),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (_, denied) = send_json(
+            &app,
+            Method::POST,
+            "/mcp",
+            Some(&ro_token),
+            Some(json!({
+                "jsonrpc": "2.0", "id": 10 + i, "method": "tools/call",
+                "params": { "name": tool, "arguments": args }
+            })),
+        )
+        .await;
+        assert!(denied["error"].is_object(), "read-only token must fail on {tool}: {denied}");
+    }
+
+    // 2. Read-write token sees and calls the new tools
+    let (rw_s, rw_body) = send_json(
+        &app,
+        Method::POST,
+        "/mcp/tokens",
+        Some(&a_tok),
+        Some(json!({
+            "name": "RW Updates",
+            "scopes": ["leads:read", "leads:write", "tasks:read", "tasks:write"]
+        })),
+    )
+    .await;
+    assert_eq!(rw_s, StatusCode::CREATED);
+    let rw_token = rw_body["token"].as_str().unwrap().to_string();
+
+    let (_, rw_tools) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&rw_token),
+        Some(json!({ "jsonrpc": "2.0", "id": 20, "method": "tools/list" })),
+    )
+    .await;
+    let rw_names: Vec<&str> = rw_tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    for shown in ["update_lead", "move_lead_stage", "complete_task"] {
+        assert!(rw_names.contains(&shown), "write token must list {shown}");
+    }
+
+    // 3. update_lead edits the lead fields
+    let (_, upd) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&rw_token),
+        Some(json!({
+            "jsonrpc": "2.0", "id": 21, "method": "tools/call",
+            "params": {
+                "name": "update_lead",
+                "arguments": {
+                    "id": lead_id,
+                    "full_name": "Edited Lead",
+                    "email": "Edited@Example.com",
+                    "estimated_value_aed": 99000,
+                    "notes": "Edited by AI"
+                }
+            }
+        })),
+    )
+    .await;
+    let upd_json: Value =
+        serde_json::from_str(upd["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(upd_json["status"], "updated", "update_lead failed: {upd}");
+    assert_eq!(upd_json["full_name"], "Edited Lead");
+
+    let (g_s, got) = send_json(
+        &app,
+        Method::GET,
+        &format!("/leads/{lead_id}"),
+        Some(&a_tok),
+        None,
+    )
+    .await;
+    assert_eq!(g_s, StatusCode::OK);
+    assert_eq!(got["full_name"], "Edited Lead");
+    assert_eq!(got["email"], "edited@example.com");
+    assert_eq!(got["estimated_value_aed"].as_f64().unwrap(), 99000.0);
+    assert_eq!(got["notes"], "Edited by AI");
+
+    // 4. move_lead_stage moves the lead and appends an activity event
+    let (_, mv) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&rw_token),
+        Some(json!({
+            "jsonrpc": "2.0", "id": 22, "method": "tools/call",
+            "params": { "name": "move_lead_stage", "arguments": { "lead_id": lead_id, "stage": "proposal" } }
+        })),
+    )
+    .await;
+    let mv_json: Value =
+        serde_json::from_str(mv["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(mv_json["status"], "moved", "move_lead_stage failed: {mv}");
+    assert_eq!(mv_json["previous_stage"], "new");
+    assert_eq!(mv_json["stage"], "proposal");
+
+    let (_, got2) = send_json(
+        &app,
+        Method::GET,
+        &format!("/leads/{lead_id}"),
+        Some(&a_tok),
+        None,
+    )
+    .await;
+    assert_eq!(got2["stage"], "proposal");
+    assert!(got2["activity_log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["kind"] == "stage_change"
+            && e["message"].as_str().unwrap().contains("proposal")));
+
+    // 5. Invalid stage is rejected and does not change the lead
+    let (_, bad_stage) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&rw_token),
+        Some(json!({
+            "jsonrpc": "2.0", "id": 23, "method": "tools/call",
+            "params": { "name": "move_lead_stage", "arguments": { "lead_id": lead_id, "stage": "dancing" } }
+        })),
+    )
+    .await;
+    assert!(bad_stage["error"].is_object(), "invalid stage must fail: {bad_stage}");
+    let (_, got3) = send_json(
+        &app,
+        Method::GET,
+        &format!("/leads/{lead_id}"),
+        Some(&a_tok),
+        None,
+    )
+    .await;
+    assert_eq!(got3["stage"], "proposal");
+
+    // 6. complete_task closes the task and sets completed_at
+    let (_, done) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&rw_token),
+        Some(json!({
+            "jsonrpc": "2.0", "id": 24, "method": "tools/call",
+            "params": { "name": "complete_task", "arguments": { "task_id": task_id } }
+        })),
+    )
+    .await;
+    let done_json: Value =
+        serde_json::from_str(done["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(done_json["status"], "done", "complete_task failed: {done}");
+
+    let task_rows: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> =
+        with_tenant_tx(&state, owner_uid, tenant_a, move |tx| {
+            Box::pin(async move {
+                let rows = sqlx::query_as(
+                    "SELECT status, completed_at FROM crm.tasks WHERE id = $1",
+                )
+                .bind(Uuid::parse_str(&task_id).unwrap())
+                .fetch_all(&mut **tx)
+                .await
+                .unwrap();
+                Ok(rows)
+            })
+        })
+        .await
+        .unwrap();
+    assert_eq!(task_rows.len(), 1);
+    assert_eq!(task_rows[0].0, "done");
+    assert!(task_rows[0].1.is_some(), "completed_at must be set when a task is closed");
+
+    // 7. Cross-tenant: Tenant A token cannot edit or move Tenant B's lead
+    for (tool, args) in [
+        ("update_lead", json!({ "id": b_lead_id, "full_name": "Hijacked" })),
+        ("move_lead_stage", json!({ "lead_id": b_lead_id, "stage": "won" })),
+    ] {
+        let (_, blocked) = send_json(
+            &app,
+            Method::POST,
+            "/mcp",
+            Some(&rw_token),
+            Some(json!({
+                "jsonrpc": "2.0", "id": 30, "method": "tools/call",
+                "params": { "name": tool, "arguments": args }
+            })),
+        )
+        .await;
+        assert!(blocked["error"].is_object(), "cross-tenant {tool} must fail: {blocked}");
+    }
+    let (_, b_got) = send_json(
+        &app,
+        Method::GET,
+        &format!("/leads/{b_lead_id}"),
+        Some(&b_tok),
+        None,
+    )
+    .await;
+    assert_eq!(b_got["full_name"], "Tenant B Protected Lead");
+    assert_eq!(b_got["stage"], "new");
+
+    // 8. Audit log records both updates as mcp_client
+    let (_, audits) = send_json(&app, Method::GET, "/audit-logs", Some(&a_tok), None).await;
+    let audit_arr = audits.as_array().unwrap();
+    for action in ["lead.update", "task.update"] {
+        assert!(
+            audit_arr.iter().any(|a| a["action"] == action
+                && a["actor_type"] == "mcp_client"
+                && a["mcp_client_id"].is_string()),
+            "audit log must contain mcp_client {action}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_phase_d_connectors_vault_ssrf_and_isolation() {
     let (state, _permit) = test_state().await;
     let app = routes::build_router(state.clone());

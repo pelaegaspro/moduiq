@@ -351,6 +351,50 @@ fn build_tool_catalog(scopes: &[String]) -> Vec<Value> {
             }
         }));
         tools.push(json!({
+            "name": "update_lead",
+            "description": "Edit an active CRM lead's contact fields, source, notes, or estimated value. Does not change the pipeline stage (use move_lead_stage).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "full_name": { "type": "string" },
+                    "phone": { "type": "string" },
+                    "email": { "type": "string" },
+                    "company_name": { "type": "string" },
+                    "source": { "type": "string", "enum": ["whatsapp", "meta_ads", "website", "manual", "referral"] },
+                    "estimated_value_aed": { "type": "number" },
+                    "notes": { "type": "string" }
+                },
+                "required": ["id"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }));
+        tools.push(json!({
+            "name": "move_lead_stage",
+            "description": "Move an active CRM lead to a new pipeline stage and record the change in its activity log.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "lead_id": { "type": "string" },
+                    "stage": { "type": "string", "enum": ["new", "qualified", "proposal", "negotiation", "won", "lost"] }
+                },
+                "required": ["lead_id", "stage"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }));
+        tools.push(json!({
             "name": "propose_archive_lead",
             "description": "Submit a Human-in-the-Loop (HITL) approval request to archive (soft-delete) a lead. Never deletes directly.",
             "inputSchema": {
@@ -410,6 +454,24 @@ fn build_tool_catalog(scopes: &[String]) -> Vec<Value> {
                 "readOnlyHint": false,
                 "destructiveHint": false,
                 "idempotentHint": false,
+                "openWorldHint": false
+            }
+        }));
+        tools.push(json!({
+            "name": "complete_task",
+            "description": "Mark a follow-up task as done.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": { "type": "string" }
+                },
+                "required": ["task_id"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": true,
                 "openWorldHint": false
             }
         }));
@@ -583,9 +645,9 @@ async fn execute_tool(
     let has = |s: &str| principal.scopes.iter().any(|x| x == s);
     let required_scope = match tool_name {
         "list_leads" | "get_lead" => "leads:read",
-        "create_lead" | "propose_archive_lead" => "leads:write",
+        "create_lead" | "update_lead" | "move_lead_stage" | "propose_archive_lead" => "leads:write",
         "list_tasks" => "tasks:read",
-        "create_task" => "tasks:write",
+        "create_task" | "complete_task" => "tasks:write",
         "list_active_modules" | "list_module_records" => "modules:read",
         "create_custom_screen" | "create_module_record" => "modules:write",
         _ => return Err((-32602, format!("Unknown tool '{tool_name}'."))),
@@ -745,6 +807,226 @@ async fn execute_tool(
 
                     Ok(json!({ "id": lead_id, "full_name": full_name, "stage": stage, "status": "created" }))
                 }
+                "update_lead" => {
+                    sqlx::query("SELECT security.require_permission('leads:write')")
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                    let id_str = args
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| AppError::bad_request("id is required."))?;
+                    let lid = Uuid::parse_str(id_str)
+                        .map_err(|_| AppError::bad_request("Invalid lead UUID."))?;
+
+                    let full_name = match args.get("full_name").and_then(Value::as_str) {
+                        Some(s) => {
+                            let t = s.trim();
+                            if t.is_empty() || t.len() > 160 {
+                                return Err(AppError::bad_request(
+                                    "full_name must be 1..=160 characters.",
+                                ));
+                            }
+                            Some(t.to_string())
+                        }
+                        None => None,
+                    };
+                    let phone = args
+                        .get("phone")
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().to_string());
+                    let email = match args
+                        .get("email")
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().to_lowercase())
+                        .filter(|s| !s.is_empty())
+                    {
+                        Some(e) => {
+                            if !e.contains('@') || e.len() > 254 {
+                                return Err(AppError::bad_request("Invalid email address."));
+                            }
+                            Some(e)
+                        }
+                        None => None,
+                    };
+                    let company_name = args
+                        .get("company_name")
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().to_string());
+                    let source = args.get("source").and_then(Value::as_str).map(str::to_string);
+                    if let Some(ref s) = source {
+                        if !matches!(
+                            s.as_str(),
+                            "whatsapp" | "meta_ads" | "website" | "manual" | "referral"
+                        ) {
+                            return Err(AppError::bad_request("Invalid lead source."));
+                        }
+                    }
+                    let estimated_value_aed = match args
+                        .get("estimated_value_aed")
+                        .and_then(Value::as_f64)
+                    {
+                        Some(v) => {
+                            if !v.is_finite() || v < 0.0 {
+                                return Err(AppError::bad_request(
+                                    "estimated_value_aed must be a non-negative number.",
+                                ));
+                            }
+                            Some(v)
+                        }
+                        None => None,
+                    };
+                    let notes = args.get("notes").and_then(Value::as_str).map(str::to_string);
+
+                    if full_name.is_none()
+                        && phone.is_none()
+                        && email.is_none()
+                        && company_name.is_none()
+                        && source.is_none()
+                        && estimated_value_aed.is_none()
+                        && notes.is_none()
+                    {
+                        return Err(AppError::bad_request(
+                            "Provide at least one field to update.",
+                        ));
+                    }
+
+                    let updated: Option<(
+                        Uuid,
+                        String,
+                        Option<String>,
+                        String,
+                        f64,
+                        String,
+                    )> = sqlx::query_as(
+                        "UPDATE crm.leads SET \
+                            full_name = COALESCE($2, full_name), \
+                            phone = COALESCE($3, phone), \
+                            email = COALESCE($4::text::extensions.citext, email), \
+                            company_name = COALESCE($5, company_name), \
+                            source = COALESCE($6, source), \
+                            estimated_value_aed = COALESCE($7::float8::numeric(19,2), estimated_value_aed), \
+                            notes = COALESCE($8, notes) \
+                         WHERE id = $1 AND deleted_at IS NULL \
+                         RETURNING id, full_name, company_name, source, \
+                                   estimated_value_aed::float8, stage",
+                    )
+                    .bind(lid)
+                    .bind(full_name)
+                    .bind(phone)
+                    .bind(email)
+                    .bind(company_name)
+                    .bind(source)
+                    .bind(estimated_value_aed)
+                    .bind(notes)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+
+                    let (id, full_name, company_name, source, value_aed, stage) =
+                        updated.ok_or_else(AppError::not_found)?;
+
+                    sqlx::query("SELECT security.write_crm_audit('lead.update', 'lead', $1, $2, 'Updated via MCP server')")
+                        .bind(id.to_string())
+                        .bind(json!({
+                            "full_name": full_name,
+                            "company_name": company_name,
+                            "source": source,
+                            "estimated_value_aed": value_aed,
+                            "stage": stage
+                        }))
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+
+                    Ok(json!({
+                        "id": id,
+                        "full_name": full_name,
+                        "stage": stage,
+                        "status": "updated"
+                    }))
+                }
+                "move_lead_stage" => {
+                    sqlx::query("SELECT security.require_permission('leads:write')")
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                    let id_str = args
+                        .get("lead_id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| AppError::bad_request("lead_id is required."))?;
+                    let lid = Uuid::parse_str(id_str)
+                        .map_err(|_| AppError::bad_request("Invalid lead_id UUID."))?;
+                    let stage = args
+                        .get("stage")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| {
+                            matches!(
+                                *s,
+                                "new" | "qualified" | "proposal" | "negotiation" | "won" | "lost"
+                            )
+                        })
+                        .ok_or_else(|| AppError::bad_request("Invalid pipeline stage."))?
+                        .to_string();
+
+                    let prev: Option<(String, Value)> = sqlx::query_as(
+                        "SELECT stage, activity_log FROM crm.leads \
+                         WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+                    )
+                    .bind(lid)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    let (prev_stage, log_val) = prev.ok_or_else(AppError::not_found)?;
+
+                    if prev_stage == stage {
+                        return Ok(json!({
+                            "id": lid,
+                            "stage": stage,
+                            "previous_stage": prev_stage,
+                            "status": "unchanged"
+                        }));
+                    }
+
+                    let mut events = log_val.as_array().cloned().unwrap_or_default();
+                    events.push(json!({
+                        "id": Uuid::new_v4(),
+                        "kind": "stage_change",
+                        "message": format!("Moved from '{prev_stage}' to '{stage}' (via MCP)"),
+                        "actor_user_id": uid,
+                        "at": Utc::now().to_rfc3339()
+                    }));
+                    if events.len() > 100 {
+                        let excess = events.len() - 100;
+                        events.drain(0..excess);
+                    }
+
+                    sqlx::query(
+                        "UPDATE crm.leads SET stage = $2, activity_log = $3 \
+                         WHERE id = $1 AND deleted_at IS NULL",
+                    )
+                    .bind(lid)
+                    .bind(&stage)
+                    .bind(Value::Array(events))
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+
+                    sqlx::query("SELECT security.write_crm_audit('lead.update', 'lead', $1, $2, 'Stage moved via MCP server')")
+                        .bind(lid.to_string())
+                        .bind(json!({ "prev_stage": prev_stage, "next_stage": stage }))
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+
+                    Ok(json!({
+                        "id": lid,
+                        "stage": stage,
+                        "previous_stage": prev_stage,
+                        "status": "moved"
+                    }))
+                }
                 "propose_archive_lead" => {
                     sqlx::query("SELECT security.require_permission('leads:write')")
                         .execute(&mut **tx)
@@ -880,6 +1162,43 @@ async fn execute_tool(
                         .map_err(map_sqlx_error)?;
 
                     Ok(json!({ "id": task_id, "title": title, "status": "created" }))
+                }
+                "complete_task" => {
+                    sqlx::query("SELECT security.require_permission('tasks:write')")
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                    let id_str = args
+                        .get("task_id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| AppError::bad_request("task_id is required."))?;
+                    let task_id = Uuid::parse_str(id_str)
+                        .map_err(|_| AppError::bad_request("Invalid task_id UUID."))?;
+
+                    let updated: Option<(String, String)> = sqlx::query_as(
+                        "UPDATE crm.tasks SET status = 'done', \
+                            completed_at = COALESCE(completed_at, NOW()) \
+                         WHERE id = $1 AND deleted_at IS NULL \
+                         RETURNING title, status",
+                    )
+                    .bind(task_id)
+                    .fetch_optional(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    let (title, status) = updated.ok_or_else(AppError::not_found)?;
+
+                    sqlx::query("SELECT security.write_crm_audit('task.update', 'task', $1, $2, 'Completed via MCP server')")
+                        .bind(task_id.to_string())
+                        .bind(json!({ "title": title, "status": status }))
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+
+                    Ok(json!({
+                        "id": task_id,
+                        "title": title,
+                        "status": status
+                    }))
                 }
                 "list_active_modules" => {
                     let rows: Vec<Value> = sqlx::query_scalar(
