@@ -70,6 +70,27 @@ async fn send_json(
     (status, json)
 }
 
+async fn mcp_call_tool(
+    app: &axum::Router,
+    token: &str,
+    id: i64,
+    name: &str,
+    args: Value,
+) -> Value {
+    let (_, resp) = send_json(
+        app,
+        Method::POST,
+        "/mcp",
+        Some(token),
+        Some(json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": name, "arguments": args }
+        })),
+    )
+    .await;
+    resp
+}
+
 async fn mcp_tools_call(
     app: &axum::Router,
     token: &str,
@@ -1845,7 +1866,15 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
         assert!(rw_names.contains(&shown), "write token must list {shown}");
     }
 
-    // 3. update_lead edits the lead fields
+    // 3. Read the lead version first, then update_lead edits the lead fields
+    let got_v = mcp_call_tool(&app, &rw_token, 20, "get_lead", json!({ "id": lead_id })).await;
+    let got_v_json: Value =
+        serde_json::from_str(got_v["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let lead_version = got_v_json["updated_at"]
+        .as_str()
+        .expect("get_lead must return updated_at")
+        .to_string();
+
     let (_, upd) = send_json(
         &app,
         Method::POST,
@@ -1860,7 +1889,8 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
                     "full_name": "Edited Lead",
                     "email": "Edited@Example.com",
                     "estimated_value_aed": 99000,
-                    "notes": "Edited by AI"
+                    "notes": "Edited by AI",
+                    "expected_updated_at": lead_version
                 }
             }
         })),
@@ -1870,6 +1900,11 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
         serde_json::from_str(upd["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(upd_json["status"], "updated", "update_lead failed: {upd}");
     assert_eq!(upd_json["full_name"], "Edited Lead");
+    let v1 = upd_json["updated_at"]
+        .as_str()
+        .expect("update_lead must return updated_at")
+        .to_string();
+    assert_ne!(v1, lead_version);
 
     let (g_s, got) = send_json(
         &app,
@@ -1893,7 +1928,7 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
         Some(&rw_token),
         Some(json!({
             "jsonrpc": "2.0", "id": 22, "method": "tools/call",
-            "params": { "name": "move_lead_stage", "arguments": { "lead_id": lead_id, "stage": "proposal" } }
+            "params": { "name": "move_lead_stage", "arguments": { "lead_id": lead_id, "stage": "proposal", "expected_updated_at": v1 } }
         })),
     )
     .await;
@@ -1902,6 +1937,11 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
     assert_eq!(mv_json["status"], "moved", "move_lead_stage failed: {mv}");
     assert_eq!(mv_json["previous_stage"], "new");
     assert_eq!(mv_json["stage"], "proposal");
+    let v2 = mv_json["updated_at"]
+        .as_str()
+        .expect("move_lead_stage must return updated_at")
+        .to_string();
+    assert_ne!(v2, v1);
 
     let (_, got2) = send_json(
         &app,
@@ -1927,7 +1967,7 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
         Some(&rw_token),
         Some(json!({
             "jsonrpc": "2.0", "id": 23, "method": "tools/call",
-            "params": { "name": "move_lead_stage", "arguments": { "lead_id": lead_id, "stage": "dancing" } }
+            "params": { "name": "move_lead_stage", "arguments": { "lead_id": lead_id, "stage": "dancing", "expected_updated_at": v2 } }
         })),
     )
     .await;
@@ -1942,7 +1982,20 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
     .await;
     assert_eq!(got3["stage"], "proposal");
 
-    // 6. complete_task closes the task and sets completed_at
+    // 6. complete_task closes the task using the updated_at from list_tasks
+    let list_tasks = mcp_call_tool(&app, &rw_token, 23, "list_tasks", json!({})).await;
+    let list_tasks_json: Value =
+        serde_json::from_str(list_tasks["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let task_version = list_tasks_json["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == task_id)
+        .expect("task must appear in list_tasks")["updated_at"]
+        .as_str()
+        .expect("list_tasks must return updated_at")
+        .to_string();
+
     let (_, done) = send_json(
         &app,
         Method::POST,
@@ -1950,13 +2003,14 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
         Some(&rw_token),
         Some(json!({
             "jsonrpc": "2.0", "id": 24, "method": "tools/call",
-            "params": { "name": "complete_task", "arguments": { "task_id": task_id } }
+            "params": { "name": "complete_task", "arguments": { "task_id": task_id, "expected_updated_at": task_version } }
         })),
     )
     .await;
     let done_json: Value =
         serde_json::from_str(done["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(done_json["status"], "done", "complete_task failed: {done}");
+    assert!(done_json["updated_at"].is_string());
 
     let task_rows: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> =
         with_tenant_tx(&state, owner_uid, tenant_a, move |tx| {
@@ -1979,8 +2033,8 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
 
     // 7. Cross-tenant: Tenant A token cannot edit or move Tenant B's lead
     for (tool, args) in [
-        ("update_lead", json!({ "id": b_lead_id, "full_name": "Hijacked" })),
-        ("move_lead_stage", json!({ "lead_id": b_lead_id, "stage": "won" })),
+        ("update_lead", json!({ "id": b_lead_id, "full_name": "Hijacked", "expected_updated_at": v2 })),
+        ("move_lead_stage", json!({ "lead_id": b_lead_id, "stage": "won", "expected_updated_at": v2 })),
     ] {
         let (_, blocked) = send_json(
             &app,
@@ -2017,6 +2071,234 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
             "audit log must contain mcp_client {action}"
         );
     }
+}
+
+#[tokio::test]
+async fn test_mcp_update_tools_reject_stale_writes() {
+    let (state, _permit) = test_state().await;
+    let app = routes::build_router(state.clone());
+
+    let (owner_uid, _email, tok_no_tid, _ref) = register_verify_login(&app, "mcpv-a").await;
+    let (tenant_a, a_tok) = onboard(&app, &tok_no_tid, "mcpv-a", "logistics").await;
+
+    let (ls, lead) = send_json(
+        &app,
+        Method::POST,
+        "/leads",
+        Some(&a_tok),
+        Some(json!({ "full_name": "Version Lead", "source": "whatsapp", "stage": "new" })),
+    )
+    .await;
+    assert_eq!(ls, StatusCode::CREATED);
+    let lead_id = lead["id"].as_str().unwrap().to_string();
+    let lead_version = lead["updated_at"].as_str().unwrap().to_string();
+
+    let (ts, task) = send_json(
+        &app,
+        Method::POST,
+        "/tasks",
+        Some(&a_tok),
+        Some(json!({ "lead_id": lead_id, "title": "Version Task", "priority": "medium" })),
+    )
+    .await;
+    assert_eq!(ts, StatusCode::CREATED);
+    let task_id = task["id"].as_str().unwrap().to_string();
+    let task_version = task["updated_at"].as_str().unwrap().to_string();
+
+    let (rw_s, rw_body) = send_json(
+        &app,
+        Method::POST,
+        "/mcp/tokens",
+        Some(&a_tok),
+        Some(json!({
+            "name": "Version Token",
+            "scopes": ["leads:read", "leads:write", "tasks:read", "tasks:write"]
+        })),
+    )
+    .await;
+    assert_eq!(rw_s, StatusCode::CREATED);
+    let rw_token = rw_body["token"].as_str().unwrap().to_string();
+
+    // Missing expected_updated_at is rejected with a clear error and no change
+    let missing = mcp_call_tool(
+        &app,
+        &rw_token,
+        1,
+        "update_lead",
+        json!({ "id": lead_id, "full_name": "No Version" }),
+    )
+    .await;
+    assert!(
+        missing["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("expected_updated_at"),
+        "missing version must be rejected: {missing}"
+    );
+
+    // A human edits the lead after the agent read it
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let (hs, human) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/leads/{lead_id}"),
+        Some(&a_tok),
+        Some(json!({ "notes": "Human edit" })),
+    )
+    .await;
+    assert_eq!(hs, StatusCode::OK, "human edit failed: {human}");
+    let human_version = human["updated_at"].as_str().unwrap().to_string();
+    assert_ne!(human_version, lead_version);
+
+    // Stale update_lead returns JSON-RPC conflict error -32004 and changes nothing
+    let stale = mcp_call_tool(
+        &app,
+        &rw_token,
+        2,
+        "update_lead",
+        json!({
+            "id": lead_id,
+            "full_name": "Stale AI Edit",
+            "expected_updated_at": lead_version
+        }),
+    )
+    .await;
+    assert_eq!(
+        stale["error"]["code"], -32004,
+        "stale update_lead must return conflict: {stale}"
+    );
+    let msg = stale["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("Conflict") && msg.contains("updated_at"),
+        "conflict message must be clear: {msg}"
+    );
+    let (_, after_stale) = send_json(
+        &app,
+        Method::GET,
+        &format!("/leads/{lead_id}"),
+        Some(&a_tok),
+        None,
+    )
+    .await;
+    assert_eq!(
+        after_stale["full_name"], "Version Lead",
+        "stale write must not change the lead"
+    );
+    assert_eq!(after_stale["notes"], "Human edit");
+
+    // Stale move_lead_stage is rejected too
+    let stale_move = mcp_call_tool(
+        &app,
+        &rw_token,
+        3,
+        "move_lead_stage",
+        json!({
+            "lead_id": lead_id,
+            "stage": "won",
+            "expected_updated_at": lead_version
+        }),
+    )
+    .await;
+    assert_eq!(
+        stale_move["error"]["code"], -32004,
+        "stale move_lead_stage must return conflict: {stale_move}"
+    );
+    let (_, after_move) = send_json(
+        &app,
+        Method::GET,
+        &format!("/leads/{lead_id}"),
+        Some(&a_tok),
+        None,
+    )
+    .await;
+    assert_eq!(
+        after_move["stage"], "new",
+        "stale stage move must not change the lead"
+    );
+
+    // Fresh version succeeds and returns a new updated_at
+    let fresh = mcp_call_tool(
+        &app,
+        &rw_token,
+        4,
+        "update_lead",
+        json!({
+            "id": lead_id,
+            "full_name": "Fresh AI Edit",
+            "expected_updated_at": human_version
+        }),
+    )
+    .await;
+    let fresh_json: Value =
+        serde_json::from_str(fresh["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(fresh_json["status"], "updated", "fresh update_lead failed: {fresh}");
+    let fresh_version = fresh_json["updated_at"].as_str().unwrap().to_string();
+    assert_ne!(fresh_version, human_version);
+
+    // Task: a human moves it to in_progress, then a stale complete_task is rejected
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let (h_ts, human_task) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/tasks/{task_id}"),
+        Some(&a_tok),
+        Some(json!({ "status": "in_progress" })),
+    )
+    .await;
+    assert_eq!(h_ts, StatusCode::OK, "human task edit failed: {human_task}");
+    let task_human_version = human_task["updated_at"].as_str().unwrap().to_string();
+    assert_ne!(task_human_version, task_version);
+
+    let stale_done = mcp_call_tool(
+        &app,
+        &rw_token,
+        5,
+        "complete_task",
+        json!({ "task_id": task_id, "expected_updated_at": task_version }),
+    )
+    .await;
+    assert_eq!(
+        stale_done["error"]["code"], -32004,
+        "stale complete_task must return conflict: {stale_done}"
+    );
+
+    let task_id_for_db = task_id.clone();
+    let task_rows: Vec<(String,)> = with_tenant_tx(&state, owner_uid, tenant_a, move |tx| {
+        Box::pin(async move {
+            let rows = sqlx::query_as("SELECT status FROM crm.tasks WHERE id = $1")
+                .bind(Uuid::parse_str(&task_id_for_db).unwrap())
+                .fetch_all(&mut **tx)
+                .await
+                .unwrap();
+            Ok(rows)
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        task_rows[0].0, "in_progress",
+        "stale complete_task must not close the task"
+    );
+
+    let fresh_done = mcp_call_tool(
+        &app,
+        &rw_token,
+        6,
+        "complete_task",
+        json!({ "task_id": task_id, "expected_updated_at": task_human_version }),
+    )
+    .await;
+    let fresh_done_json: Value = serde_json::from_str(
+        fresh_done["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fresh_done_json["status"], "done",
+        "fresh complete_task failed: {fresh_done}"
+    );
+    assert!(fresh_done_json["updated_at"].is_string());
 }
 
 #[tokio::test]

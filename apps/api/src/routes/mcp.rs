@@ -480,9 +480,13 @@ fn build_tool_catalog(scopes: &[String]) -> Vec<Value> {
                     "company_name": { "type": "string" },
                     "source": { "type": "string", "enum": ["whatsapp", "meta_ads", "website", "manual", "referral"] },
                     "estimated_value_aed": { "type": "number" },
-                    "notes": { "type": "string" }
+                    "notes": { "type": "string" },
+                    "expected_updated_at": {
+                        "type": "string",
+                        "description": "The updated_at value read from get_lead/list_leads. Stale values are rejected with a conflict error."
+                    }
                 },
-                "required": ["id"],
+                "required": ["id", "expected_updated_at"],
                 "additionalProperties": false
             },
             "annotations": {
@@ -499,9 +503,13 @@ fn build_tool_catalog(scopes: &[String]) -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "lead_id": { "type": "string" },
-                    "stage": { "type": "string", "enum": ["new", "qualified", "proposal", "negotiation", "won", "lost"] }
+                    "stage": { "type": "string", "enum": ["new", "qualified", "proposal", "negotiation", "won", "lost"] },
+                    "expected_updated_at": {
+                        "type": "string",
+                        "description": "The updated_at value read from get_lead/list_leads. Stale values are rejected with a conflict error."
+                    }
                 },
-                "required": ["lead_id", "stage"],
+                "required": ["lead_id", "stage", "expected_updated_at"],
                 "additionalProperties": false
             },
             "annotations": {
@@ -580,9 +588,13 @@ fn build_tool_catalog(scopes: &[String]) -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "task_id": { "type": "string" }
+                    "task_id": { "type": "string" },
+                    "expected_updated_at": {
+                        "type": "string",
+                        "description": "The updated_at value read from list_tasks. Stale values are rejected with a conflict error."
+                    }
                 },
-                "required": ["task_id"],
+                "required": ["task_id", "expected_updated_at"],
                 "additionalProperties": false
             },
             "annotations": {
@@ -783,6 +795,26 @@ pub async fn mcp_handler(
     }
 }
 
+fn parse_expected_updated_at(args: &Value, tool: &str) -> Result<DateTime<Utc>, AppError> {
+    let raw = args
+        .get("expected_updated_at")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            AppError::bad_request(format!(
+                "{tool} requires expected_updated_at. Read the record first and pass its updated_at value."
+            ))
+        })?;
+    DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.with_timezone(&Utc))
+        .map_err(|_| {
+            AppError::bad_request(
+                "expected_updated_at must be an ISO-8601 (RFC 3339) timestamp from updated_at.",
+            )
+        })
+}
+
 async fn execute_tool(
     state: &AppState,
     principal: &McpPrincipal,
@@ -842,7 +874,8 @@ async fn execute_tool(
                         "SELECT jsonb_build_object(
                             'id', id, 'full_name', full_name, 'company_name', company_name,
                             'phone', phone, 'source', source, 'stage', stage,
-                            'estimated_value_aed', estimated_value_aed::float8, 'ai_score', ai_score
+                            'estimated_value_aed', estimated_value_aed::float8, 'ai_score', ai_score,
+                            'updated_at', updated_at
                          ) FROM crm.leads
                          WHERE deleted_at IS NULL
                            AND ($1::text IS NULL OR stage = $1)
@@ -873,7 +906,7 @@ async fn execute_tool(
                             'id', id, 'full_name', full_name, 'company_name', company_name,
                             'phone', phone, 'email', email::text, 'source', source, 'stage', stage,
                             'estimated_value_aed', estimated_value_aed::float8, 'notes', notes,
-                            'custom_data', custom_data
+                            'custom_data', custom_data, 'updated_at', updated_at
                          ) FROM crm.leads WHERE id = $1 AND deleted_at IS NULL",
                     )
                     .bind(lid)
@@ -965,6 +998,7 @@ async fn execute_tool(
                         .ok_or_else(|| AppError::bad_request("id is required."))?;
                     let lid = Uuid::parse_str(id_str)
                         .map_err(|_| AppError::bad_request("Invalid lead UUID."))?;
+                    let expected_updated_at = parse_expected_updated_at(&args, "update_lead")?;
 
                     let full_name = match args.get("full_name").and_then(Value::as_str) {
                         Some(s) => {
@@ -1045,6 +1079,7 @@ async fn execute_tool(
                         String,
                         f64,
                         String,
+                        DateTime<Utc>,
                     )> = sqlx::query_as(
                         "UPDATE crm.leads SET \
                             full_name = COALESCE($2, full_name), \
@@ -1054,9 +1089,9 @@ async fn execute_tool(
                             source = COALESCE($6, source), \
                             estimated_value_aed = COALESCE($7::float8::numeric(19,2), estimated_value_aed), \
                             notes = COALESCE($8, notes) \
-                         WHERE id = $1 AND deleted_at IS NULL \
+                         WHERE id = $1 AND deleted_at IS NULL AND updated_at = $9::timestamptz \
                          RETURNING id, full_name, company_name, source, \
-                                   estimated_value_aed::float8, stage",
+                                   estimated_value_aed::float8, stage, updated_at",
                     )
                     .bind(lid)
                     .bind(full_name)
@@ -1066,12 +1101,28 @@ async fn execute_tool(
                     .bind(source)
                     .bind(estimated_value_aed)
                     .bind(notes)
+                    .bind(expected_updated_at)
                     .fetch_optional(&mut **tx)
                     .await
                     .map_err(map_sqlx_error)?;
 
-                    let (id, full_name, company_name, source, value_aed, stage) =
-                        updated.ok_or_else(AppError::not_found)?;
+                    let Some((id, full_name, company_name, source, value_aed, stage, updated_at)) =
+                        updated
+                    else {
+                        let exists: Option<Uuid> = sqlx::query_scalar(
+                            "SELECT id FROM crm.leads WHERE id = $1 AND deleted_at IS NULL",
+                        )
+                        .bind(lid)
+                        .fetch_optional(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                        if exists.is_some() {
+                            return Err(AppError::conflict(
+                                "Conflict: this lead was changed since it was read. Fetch the latest updated_at and retry.",
+                            ));
+                        }
+                        return Err(AppError::not_found());
+                    };
 
                     sqlx::query("SELECT security.write_crm_audit('lead.update', 'lead', $1, $2, 'Updated via MCP server')")
                         .bind(id.to_string())
@@ -1090,7 +1141,8 @@ async fn execute_tool(
                         "id": id,
                         "full_name": full_name,
                         "stage": stage,
-                        "status": "updated"
+                        "status": "updated",
+                        "updated_at": updated_at
                     }))
                 }
                 "move_lead_stage" => {
@@ -1104,6 +1156,8 @@ async fn execute_tool(
                         .ok_or_else(|| AppError::bad_request("lead_id is required."))?;
                     let lid = Uuid::parse_str(id_str)
                         .map_err(|_| AppError::bad_request("Invalid lead_id UUID."))?;
+                    let expected_updated_at =
+                        parse_expected_updated_at(&args, "move_lead_stage")?;
                     let stage = args
                         .get("stage")
                         .and_then(Value::as_str)
@@ -1117,22 +1171,29 @@ async fn execute_tool(
                         .ok_or_else(|| AppError::bad_request("Invalid pipeline stage."))?
                         .to_string();
 
-                    let prev: Option<(String, Value)> = sqlx::query_as(
-                        "SELECT stage, activity_log FROM crm.leads \
+                    let prev: Option<(String, Value, DateTime<Utc>)> = sqlx::query_as(
+                        "SELECT stage, activity_log, updated_at FROM crm.leads \
                          WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
                     )
                     .bind(lid)
                     .fetch_optional(&mut **tx)
                     .await
                     .map_err(map_sqlx_error)?;
-                    let (prev_stage, log_val) = prev.ok_or_else(AppError::not_found)?;
+                    let (prev_stage, log_val, current_updated_at) =
+                        prev.ok_or_else(AppError::not_found)?;
+                    if current_updated_at != expected_updated_at {
+                        return Err(AppError::conflict(
+                            "Conflict: this lead was changed since it was read. Fetch the latest updated_at and retry.",
+                        ));
+                    }
 
                     if prev_stage == stage {
                         return Ok(json!({
                             "id": lid,
                             "stage": stage,
                             "previous_stage": prev_stage,
-                            "status": "unchanged"
+                            "status": "unchanged",
+                            "updated_at": current_updated_at
                         }));
                     }
 
@@ -1149,14 +1210,15 @@ async fn execute_tool(
                         events.drain(0..excess);
                     }
 
-                    sqlx::query(
+                    let updated_at: DateTime<Utc> = sqlx::query_scalar(
                         "UPDATE crm.leads SET stage = $2, activity_log = $3 \
-                         WHERE id = $1 AND deleted_at IS NULL",
+                         WHERE id = $1 AND deleted_at IS NULL \
+                         RETURNING updated_at",
                     )
                     .bind(lid)
                     .bind(&stage)
                     .bind(Value::Array(events))
-                    .execute(&mut **tx)
+                    .fetch_one(&mut **tx)
                     .await
                     .map_err(map_sqlx_error)?;
 
@@ -1171,7 +1233,8 @@ async fn execute_tool(
                         "id": lid,
                         "stage": stage,
                         "previous_stage": prev_stage,
-                        "status": "moved"
+                        "status": "moved",
+                        "updated_at": updated_at
                     }))
                 }
                 "propose_archive_lead" => {
@@ -1248,7 +1311,8 @@ async fn execute_tool(
                     let rows: Vec<Value> = sqlx::query_scalar(
                         "SELECT jsonb_build_object(
                             'id', id, 'title', title, 'status', status,
-                            'priority', priority, 'due_date', due_date, 'lead_id', lead_id
+                            'priority', priority, 'due_date', due_date, 'lead_id', lead_id,
+                            'updated_at', updated_at
                          ) FROM crm.tasks
                          WHERE deleted_at IS NULL
                            AND ($1::text IS NULL OR status = $1)
@@ -1321,18 +1385,34 @@ async fn execute_tool(
                         .ok_or_else(|| AppError::bad_request("task_id is required."))?;
                     let task_id = Uuid::parse_str(id_str)
                         .map_err(|_| AppError::bad_request("Invalid task_id UUID."))?;
+                    let expected_updated_at = parse_expected_updated_at(&args, "complete_task")?;
 
-                    let updated: Option<(String, String)> = sqlx::query_as(
+                    let updated: Option<(String, String, DateTime<Utc>)> = sqlx::query_as(
                         "UPDATE crm.tasks SET status = 'done', \
                             completed_at = COALESCE(completed_at, NOW()) \
-                         WHERE id = $1 AND deleted_at IS NULL \
-                         RETURNING title, status",
+                         WHERE id = $1 AND deleted_at IS NULL AND updated_at = $2::timestamptz \
+                         RETURNING title, status, updated_at",
                     )
                     .bind(task_id)
+                    .bind(expected_updated_at)
                     .fetch_optional(&mut **tx)
                     .await
                     .map_err(map_sqlx_error)?;
-                    let (title, status) = updated.ok_or_else(AppError::not_found)?;
+                    let Some((title, status, updated_at)) = updated else {
+                        let exists: Option<Uuid> = sqlx::query_scalar(
+                            "SELECT id FROM crm.tasks WHERE id = $1 AND deleted_at IS NULL",
+                        )
+                        .bind(task_id)
+                        .fetch_optional(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                        if exists.is_some() {
+                            return Err(AppError::conflict(
+                                "Conflict: this task was changed since it was read. Fetch the latest updated_at and retry.",
+                            ));
+                        }
+                        return Err(AppError::not_found());
+                    };
 
                     sqlx::query("SELECT security.write_crm_audit('task.update', 'task', $1, $2, 'Completed via MCP server')")
                         .bind(task_id.to_string())
@@ -1344,7 +1424,8 @@ async fn execute_tool(
                     Ok(json!({
                         "id": task_id,
                         "title": title,
-                        "status": status
+                        "status": status,
+                        "updated_at": updated_at
                     }))
                 }
                 "list_active_modules" => {
@@ -1578,5 +1659,11 @@ async fn execute_tool(
     })
     .await;
 
-    result.map_err(|err| (-32000, err.to_string()))
+    result.map_err(|err| {
+        if err.status() == StatusCode::CONFLICT {
+            (-32004, err.to_string())
+        } else {
+            (-32000, err.to_string())
+        }
+    })
 }
