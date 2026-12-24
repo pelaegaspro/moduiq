@@ -1,5 +1,10 @@
-use axum::extract::{Form, Path, State};
-use axum::http::{header, StatusCode};
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use axum::extract::{ConnectInfo, Form, Path, State};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -19,6 +24,117 @@ use crate::security::{generate_opaque_token, hash_opaque_token};
 pub const OAUTH_ACCESS_TTL_SECONDS: i64 = 3600;
 pub const OAUTH_REFRESH_TTL_DAYS: i32 = 30;
 pub const OAUTH_CODE_TTL_SECONDS: i32 = 600;
+
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+const MAX_TRACKED_IPS: usize = 10_000;
+
+/// Simple in-memory per-IP rate limiters for the public OAuth endpoints.
+/// Fails closed: a poisoned lock, a full IP table, or an exhausted bucket rejects the request.
+pub struct OAuthRateLimiter {
+    register: Window,
+    token: Window,
+    revoke: Window,
+}
+
+impl OAuthRateLimiter {
+    pub fn new(register_per_min: usize, token_per_min: usize, revoke_per_min: usize) -> Self {
+        Self {
+            register: Window::new(register_per_min),
+            token: Window::new(token_per_min),
+            revoke: Window::new(revoke_per_min),
+        }
+    }
+
+    pub fn default_limits() -> Self {
+        Self::new(20, 120, 120)
+    }
+
+    pub fn allow_register(&self, ip: IpAddr) -> bool {
+        self.register.allow(ip, Instant::now())
+    }
+
+    pub fn allow_token(&self, ip: IpAddr) -> bool {
+        self.token.allow(ip, Instant::now())
+    }
+
+    pub fn allow_revoke(&self, ip: IpAddr) -> bool {
+        self.revoke.allow(ip, Instant::now())
+    }
+}
+
+struct Window {
+    limit: usize,
+    hits: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
+}
+
+impl Window {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            hits: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn allow(&self, ip: IpAddr, now: Instant) -> bool {
+        let Ok(mut map) = self.hits.lock() else {
+            tracing::error!("OAuth rate limiter lock is poisoned; rejecting request");
+            return false;
+        };
+        if !map.contains_key(&ip) && map.len() >= MAX_TRACKED_IPS {
+            map.retain(|_, q| {
+                q.back()
+                    .is_some_and(|t| now.saturating_duration_since(*t) < RATE_WINDOW)
+            });
+            if map.len() >= MAX_TRACKED_IPS {
+                return false;
+            }
+        }
+        let queue = map.entry(ip).or_default();
+        while let Some(&oldest) = queue.front() {
+            if now.saturating_duration_since(oldest) >= RATE_WINDOW {
+                queue.pop_front();
+            } else {
+                break;
+            }
+        }
+        if queue.len() >= self.limit {
+            return false;
+        }
+        queue.push_back(now);
+        true
+    }
+}
+
+/// Peer IP address of the TCP connection, or the unspecified address when
+/// no connection info exists (unit tests, direct router calls).
+pub struct ClientIp(pub IpAddr);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ClientIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let ip = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|info| info.0.ip())
+            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        Ok(ClientIp(ip))
+    }
+}
+
+fn rate_limited() -> Response {
+    let mut resp = oauth_error(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too_many_requests",
+        "Too many requests. Try again later.",
+    );
+    resp.headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+    resp
+}
 
 fn no_store_json(status: StatusCode, body: Value) -> Response {
     (
@@ -95,8 +211,12 @@ fn validate_redirect_uri(raw: &str) -> bool {
 /// RFC 7591 Dynamic Client Registration (public PKCE clients only).
 pub async fn register_client(
     State(state): State<AppState>,
+    client: ClientIp,
     Json(req): Json<RegisterClientRequest>,
 ) -> Response {
+    if !state.oauth_rate_limiter.allow_register(client.0) {
+        return rate_limited();
+    }
     if let Some(ref method) = req.token_endpoint_auth_method {
         if method != "none" {
             return oauth_error(
@@ -402,7 +522,14 @@ fn issue_tokens() -> (String, String, String, String, String) {
 }
 
 /// OAuth 2.1 token endpoint (`application/x-www-form-urlencoded`).
-pub async fn token(State(state): State<AppState>, Form(req): Form<TokenRequest>) -> Response {
+pub async fn token(
+    State(state): State<AppState>,
+    client: ClientIp,
+    Form(req): Form<TokenRequest>,
+) -> Response {
+    if !state.oauth_rate_limiter.allow_token(client.0) {
+        return rate_limited();
+    }
     match req.grant_type.as_str() {
         "authorization_code" => {
             let (Some(code), Some(redirect_uri), Some(client_id), Some(verifier)) =
@@ -525,7 +652,14 @@ pub struct RevokeRequest {
 }
 
 /// RFC 7009 token revocation. Always returns 200 for unknown tokens.
-pub async fn revoke(State(state): State<AppState>, Form(req): Form<RevokeRequest>) -> Response {
+pub async fn revoke(
+    State(state): State<AppState>,
+    client: ClientIp,
+    Form(req): Form<RevokeRequest>,
+) -> Response {
+    if !state.oauth_rate_limiter.allow_revoke(client.0) {
+        return rate_limited();
+    }
     let raw = req.token.trim();
     if raw.is_empty() || raw.len() > 256 {
         return oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "token is required.");

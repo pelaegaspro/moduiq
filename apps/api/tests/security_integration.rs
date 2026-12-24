@@ -70,6 +70,64 @@ async fn send_json(
     (status, json)
 }
 
+async fn send_json_from_ip(
+    app: &axum::Router,
+    uri: &str,
+    ip: std::net::SocketAddr,
+    body: Value,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let mut req = req;
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(ip));
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, headers, json)
+}
+
+async fn send_form_from_ip(
+    app: &axum::Router,
+    uri: &str,
+    ip: std::net::SocketAddr,
+    fields: &[(&str, &str)],
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
+    for (k, v) in fields {
+        ser.append_pair(k, v);
+    }
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(ser.finish()))
+        .unwrap();
+    let mut req = req;
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(ip));
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, headers, json)
+}
+
 async fn send_form(
     app: &axum::Router,
     uri: &str,
@@ -2408,6 +2466,128 @@ async fn test_oauth_mcp_signin_flow_and_security() {
     )
     .await;
     assert_eq!(rr2_s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn test_oauth_public_endpoints_rate_limited_per_ip() {
+    use moduiq_api::routes::oauth::OAuthRateLimiter;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::sync::Arc;
+
+    let (mut state, _permit) = test_state().await;
+    state.oauth_rate_limiter = Arc::new(OAuthRateLimiter::new(2, 2, 2));
+    let app = routes::build_router(state);
+
+    let ip_a = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 40000);
+    let ip_b = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)), 40000);
+    let register_body = |n: usize| {
+        json!({
+            "client_name": format!("Rate Limit Client {n}"),
+            "redirect_uris": ["http://localhost:33418/callback"]
+        })
+    };
+
+    // Register: 2 allowed per minute per IP, then 429 with Retry-After and no side effect
+    for i in 0..2 {
+        let (s, _, body) =
+            send_json_from_ip(&app, "/oauth/register", ip_a, register_body(i)).await;
+        assert_eq!(s, StatusCode::CREATED, "register {i} should pass: {body}");
+    }
+    let (s, headers, body) =
+        send_json_from_ip(&app, "/oauth/register", ip_a, register_body(3)).await;
+    assert_eq!(
+        s,
+        StatusCode::TOO_MANY_REQUESTS,
+        "third register from the same IP must be blocked: {body}"
+    );
+    assert_eq!(body["error"], "too_many_requests");
+    assert_eq!(
+        headers
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()),
+        Some("60")
+    );
+    assert!(
+        body.get("client_id").is_none(),
+        "blocked register must not create a client: {body}"
+    );
+
+    // Another IP keeps its own bucket
+    let (s, _, body) =
+        send_json_from_ip(&app, "/oauth/register", ip_b, register_body(4)).await;
+    assert_eq!(s, StatusCode::CREATED, "other IP must not be blocked: {body}");
+
+    // Token: 2 allowed per minute per IP, then 429 (checked before any grant work)
+    for _ in 0..2 {
+        let (s, _, _) = send_form_from_ip(
+            &app,
+            "/oauth/token",
+            ip_a,
+            &[("grant_type", "authorization_code")],
+        )
+        .await;
+        assert_eq!(
+            s,
+            StatusCode::BAD_REQUEST,
+            "invalid token request under the limit is still answered"
+        );
+    }
+    let verifier = "a".repeat(64);
+    let (s, headers, body) = send_form_from_ip(
+        &app,
+        "/oauth/token",
+        ip_a,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", "whatever"),
+            ("redirect_uri", "http://localhost:33418/callback"),
+            ("client_id", "miq_client_whatever"),
+            ("code_verifier", verifier.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::TOO_MANY_REQUESTS,
+        "third token call must be blocked: {body}"
+    );
+    assert_eq!(body["error"], "too_many_requests");
+    assert!(headers.get(header::RETRY_AFTER).is_some());
+
+    let (s, _, _) = send_form_from_ip(
+        &app,
+        "/oauth/token",
+        ip_b,
+        &[("grant_type", "authorization_code")],
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "other IP token bucket still open");
+
+    // Revoke: 2 allowed per minute per IP, then 429
+    for _ in 0..2 {
+        let (s, _, _) = send_form_from_ip(
+            &app,
+            "/oauth/revoke",
+            ip_a,
+            &[("token", "unknown-token")],
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "revoke under the limit returns 200");
+    }
+    let (s, headers, body) = send_form_from_ip(
+        &app,
+        "/oauth/revoke",
+        ip_a,
+        &[("token", "unknown-token")],
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::TOO_MANY_REQUESTS,
+        "third revoke must be blocked: {body}"
+    );
+    assert_eq!(body["error"], "too_many_requests");
+    assert!(headers.get(header::RETRY_AFTER).is_some());
 }
 
 #[tokio::test]

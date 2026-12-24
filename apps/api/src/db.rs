@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -11,6 +12,7 @@ use uuid::Uuid;
 
 use crate::config::{AppConfig, AUTH_ROLE, RUNTIME_ROLE};
 use crate::error::{map_sqlx_error, AppError};
+use crate::routes::oauth::OAuthRateLimiter;
 use crate::security::{derive_jwt_key, sign_user_context, DB_CTX_TTL_SECS};
 
 #[derive(Clone)]
@@ -21,6 +23,7 @@ pub struct AppState {
     pub runtime_pool: PgPool,
     pub config: AppConfig,
     pub jwt_secret: Vec<u8>,
+    pub oauth_rate_limiter: Arc<OAuthRateLimiter>,
 }
 
 #[derive(Debug, Serialize)]
@@ -60,6 +63,7 @@ impl AppState {
             runtime_pool,
             config,
             jwt_secret,
+            oauth_rate_limiter: Arc::new(OAuthRateLimiter::default_limits()),
         })
     }
 
