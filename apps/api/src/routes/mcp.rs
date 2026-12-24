@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Duration, Utc};
@@ -110,11 +110,14 @@ fn tool_text_result(val: Value, is_error: bool) -> Value {
 
 /// RFC 9728 OAuth 2.1 Protected Resource Metadata for MCP client discovery.
 pub async fn oauth_protected_resource(State(state): State<AppState>) -> Json<Value> {
+    let issuer = state.config.oauth_issuer.trim_end_matches('/');
+    let web = state.config.cors_allow_origin.trim_end_matches('/');
     Json(json!({
-        "resource": format!("http://{}/mcp", state.config.bind_addr),
+        "resource": format!("{issuer}/mcp"),
+        "authorization_servers": [issuer],
         "bearer_methods_supported": ["header"],
         "scopes_supported": ALLOWED_MCP_SCOPES,
-        "resource_documentation": "https://moduiq.local/settings/mcp"
+        "resource_documentation": format!("{web}/settings/mcp")
     }))
 }
 
@@ -245,7 +248,7 @@ pub(crate) async fn authenticate_mcp(
     let raw_token = auth_header
         .strip_prefix("Bearer ")
         .map(str::trim)
-        .filter(|t| t.starts_with("miq_mcp_") && t.len() >= 24)
+        .filter(|t| (t.starts_with("miq_mcp_") || t.starts_with("miq_oat_")) && t.len() >= 24)
         .ok_or_else(AppError::unauthorized)?;
 
     let token_hash = hash_opaque_token(raw_token);
@@ -594,7 +597,21 @@ pub async fn mcp_handler(
 
     let principal = match authenticate_mcp(&state, &headers).await {
         Ok(p) => p,
-        Err(err) => return err.into_response(),
+        Err(err) => {
+            let mut resp = err.into_response();
+            if resp.status() == StatusCode::UNAUTHORIZED {
+                let metadata_url = format!(
+                    "{}/.well-known/oauth-protected-resource",
+                    state.config.oauth_issuer.trim_end_matches('/')
+                );
+                if let Ok(value) =
+                    HeaderValue::from_str(&format!("Bearer resource_metadata=\"{metadata_url}\""))
+                {
+                    resp.headers_mut().insert(header::WWW_AUTHENTICATE, value);
+                }
+            }
+            return resp;
+        }
     };
 
     if req.jsonrpc != "2.0" {

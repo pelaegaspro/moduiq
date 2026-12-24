@@ -15,6 +15,8 @@ pub struct AppConfig {
     pub hmac_secret_bytes: Vec<u8>,
     pub bind_addr: SocketAddr,
     pub cors_allow_origin: String,
+    /// Public base URL of this API, used as the OAuth issuer in MCP discovery metadata.
+    pub oauth_issuer: String,
 }
 
 // Redact credentials and secrets from any Debug output.
@@ -27,6 +29,7 @@ impl fmt::Debug for AppConfig {
             .field("hmac_secret_bytes", &"[REDACTED]")
             .field("bind_addr", &self.bind_addr)
             .field("cors_allow_origin", &self.cors_allow_origin)
+            .field("oauth_issuer", &self.oauth_issuer)
             .finish()
     }
 }
@@ -50,14 +53,26 @@ impl AppConfig {
         let cors_allow_origin =
             env::var("CORS_ALLOW_ORIGIN").unwrap_or_else(|_| "http://localhost:3000".to_string());
 
-        Self::validate(
+        let mut cfg = Self::validate(
             auth_url,
             runtime_url,
             hmac_key_id,
             hmac_secret_hex,
             bind_addr_raw,
             cors_allow_origin,
-        )
+        )?;
+
+        if let Ok(raw) = env::var("OAUTH_ISSUER") {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                cfg.oauth_issuer = normalize_issuer(trimmed).ok_or(ConfigError::InvalidVar {
+                    name: "OAUTH_ISSUER",
+                    reason: "must be an http(s) URL without query or fragment",
+                })?;
+            }
+        }
+
+        Ok(cfg)
     }
 
     pub fn validate(
@@ -108,8 +123,23 @@ impl AppConfig {
             hmac_secret_bytes,
             bind_addr,
             cors_allow_origin,
+            oauth_issuer: format!("http://{bind_addr}"),
         })
     }
+}
+
+fn normalize_issuer(raw: &str) -> Option<String> {
+    let url = Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    if url.host_str().is_none() || url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    Some(url.as_str().trim_end_matches('/').to_string())
 }
 
 fn required_var(name: &'static str) -> Result<String, ConfigError> {

@@ -10,6 +10,7 @@ pub mod leads;
 pub mod marketplace;
 pub mod mcp;
 pub mod me;
+pub mod oauth;
 pub mod quotations;
 pub mod safety;
 pub mod tasks;
@@ -136,6 +137,23 @@ pub fn build_router(state: AppState) -> Router {
             "/.well-known/oauth-protected-resource",
             get(mcp::oauth_protected_resource),
         )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(mcp::oauth_protected_resource),
+        )
+        // OAuth 2.1 Authorization Server for MCP clients (RFC 8414 metadata, DCR, PKCE, refresh, revoke)
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(oauth::authorization_server_metadata),
+        )
+        .route("/oauth/register", post(oauth::register_client))
+        .route("/oauth/client/{client_id}", get(oauth::get_client))
+        .route(
+            "/oauth/authorize/approve",
+            post(oauth::authorize_decision),
+        )
+        .route("/oauth/token", post(oauth::token))
+        .route("/oauth/revoke", post(oauth::revoke))
         .route("/mcp", post(mcp::mcp_handler))
         .route(
             "/mcp/tokens",

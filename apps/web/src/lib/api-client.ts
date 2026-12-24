@@ -915,6 +915,46 @@ export async function revokeMcpToken(id: string): Promise<void> {
   });
 }
 
+// --- MCP OAuth 2.1 Sign-In ---
+export interface OAuthClientInfo {
+  client_id: string;
+  client_name: string;
+}
+
+export async function getOAuthClient(
+  clientId: string
+): Promise<OAuthClientInfo> {
+  return apiFetch<OAuthClientInfo>(
+    `/oauth/client/${encodeURIComponent(clientId)}`
+  );
+}
+
+export interface OAuthAuthorizeInput {
+  decision: "approve" | "deny";
+  client_id: string;
+  redirect_uri: string;
+  scopes?: string[];
+  state?: string;
+  code_challenge?: string;
+  code_challenge_method?: string;
+}
+
+export interface OAuthAuthorizeResponse {
+  redirect_to: string;
+  client_name?: string;
+  scopes?: string[];
+}
+
+export async function authorizeOAuthMcp(
+  input: OAuthAuthorizeInput
+): Promise<OAuthAuthorizeResponse> {
+  return apiFetch<OAuthAuthorizeResponse>("/oauth/authorize/approve", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
 // --- Outbound MCP Client & Connectors ---
 export interface ConnectorDto {
   id: string;

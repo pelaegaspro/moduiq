@@ -70,6 +70,32 @@ async fn send_json(
     (status, json)
 }
 
+async fn send_form(
+    app: &axum::Router,
+    uri: &str,
+    fields: &[(&str, &str)],
+) -> (StatusCode, Value) {
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
+    for (k, v) in fields {
+        ser.append_pair(k, v);
+    }
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(ser.finish()))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, json)
+}
+
 async fn register_verify_login(app: &axum::Router, label: &str) -> (Uuid, String, String, String) {
     let uniq = Uuid::new_v4().simple().to_string();
     let email = format!("{label}-{uniq}@moduiq-test.local");
@@ -1915,6 +1941,473 @@ async fn test_mcp_update_tools_edit_lead_move_stage_complete_task() {
             "audit log must contain mcp_client {action}"
         );
     }
+}
+
+#[tokio::test]
+async fn test_oauth_mcp_signin_flow_and_security() {
+    let (state, _permit) = test_state().await;
+    let app = routes::build_router(state.clone());
+
+    let (_uid, _email, tok_no_tid, _ref) = register_verify_login(&app, "oauth-own").await;
+    let (_tenant_a, owner_tok) = onboard(&app, &tok_no_tid, "oauth-a", "logistics").await;
+
+    let base = state.config.oauth_issuer.trim_end_matches('/').to_string();
+    let web = state.config.cors_allow_origin.trim_end_matches('/').to_string();
+
+    // 1. Discovery metadata advertises the OAuth 2.1 endpoints and issuer
+    let (ms, meta) = send_json(
+        &app,
+        Method::GET,
+        "/.well-known/oauth-authorization-server",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(ms, StatusCode::OK);
+    assert_eq!(meta["issuer"], base);
+    assert_eq!(meta["token_endpoint"], format!("{base}/oauth/token"));
+    assert_eq!(meta["registration_endpoint"], format!("{base}/oauth/register"));
+    assert_eq!(meta["authorization_endpoint"], format!("{web}/mcp/authorize"));
+    assert_eq!(meta["code_challenge_methods_supported"][0], "S256");
+    assert!(meta["scopes_supported"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s == "leads:write"));
+
+    let (rs, res_meta) = send_json(
+        &app,
+        Method::GET,
+        "/.well-known/oauth-protected-resource",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(rs, StatusCode::OK);
+    assert_eq!(res_meta["resource"], format!("{base}/mcp"));
+    assert_eq!(res_meta["authorization_servers"][0], base);
+
+    // 2. Unauthenticated /mcp returns 401 with WWW-Authenticate pointing at the metadata
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }).to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let www = resp
+        .headers()
+        .get(header::WWW_AUTHENTICATE)
+        .expect("WWW-Authenticate header missing")
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        www.contains("oauth-protected-resource"),
+        "WWW-Authenticate must point to protected resource metadata: {www}"
+    );
+
+    // 3. Dynamic client registration: reject unsafe redirect URIs, accept public localhost client
+    for bad in [
+        "http://evil.example/cb",
+        "https://client.example/cb#frag",
+        "javascript:alert(1)",
+    ] {
+        let (bs, body) = send_json(
+            &app,
+            Method::POST,
+            "/oauth/register",
+            None,
+            Some(json!({ "client_name": "Bad Client", "redirect_uris": [bad] })),
+        )
+        .await;
+        assert_eq!(bs, StatusCode::BAD_REQUEST, "bad redirect must fail: {bad}: {body}");
+    }
+    let (reg_s, reg) = send_json(
+        &app,
+        Method::POST,
+        "/oauth/register",
+        None,
+        Some(json!({
+            "client_name": "Claude Test Desktop",
+            "redirect_uris": ["http://localhost:33418/callback"]
+        })),
+    )
+    .await;
+    assert_eq!(reg_s, StatusCode::CREATED, "register failed: {reg}");
+    assert_eq!(reg["token_endpoint_auth_method"], "none");
+    let client_id = reg["client_id"].as_str().unwrap().to_string();
+    let redirect_uri = "http://localhost:33418/callback";
+
+    let (cs, cinfo) = send_json(
+        &app,
+        Method::GET,
+        &format!("/oauth/client/{client_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(cs, StatusCode::OK);
+    assert_eq!(cinfo["client_name"], "Claude Test Desktop");
+    assert!(cinfo.get("redirect_uris").is_none());
+
+    // 4. Consent endpoint checks session, redirect URI, scope, PKCE method, and role
+    let verifier = "a".repeat(64);
+    let challenge = {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(sha2::Sha256::digest(verifier.as_bytes()))
+    };
+    let approve_body = |decision: &str, scopes: Vec<&str>| {
+        json!({
+            "decision": decision,
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "scopes": scopes,
+            "state": "xyz-state",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256"
+        })
+    };
+
+    let (unauth_s, _) = send_json(
+        &app,
+        Method::POST,
+        "/oauth/authorize/approve",
+        None,
+        Some(approve_body("approve", vec!["leads:read"])),
+    )
+    .await;
+    assert_eq!(unauth_s, StatusCode::UNAUTHORIZED);
+
+    let (bad_redir_s, _) = send_json(
+        &app,
+        Method::POST,
+        "/oauth/authorize/approve",
+        Some(&owner_tok),
+        Some(json!({
+            "decision": "approve",
+            "client_id": client_id,
+            "redirect_uri": "https://evil.example/cb",
+            "scopes": ["leads:read"],
+            "code_challenge": challenge,
+            "code_challenge_method": "S256"
+        })),
+    )
+    .await;
+    assert_eq!(bad_redir_s, StatusCode::BAD_REQUEST);
+
+    let (bad_scope_s, _) = send_json(
+        &app,
+        Method::POST,
+        "/oauth/authorize/approve",
+        Some(&owner_tok),
+        Some(approve_body("approve", vec!["leads:delete"])),
+    )
+    .await;
+    assert_eq!(bad_scope_s, StatusCode::BAD_REQUEST);
+
+    let (plain_s, _) = send_json(
+        &app,
+        Method::POST,
+        "/oauth/authorize/approve",
+        Some(&owner_tok),
+        Some(json!({
+            "decision": "approve",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "scopes": ["leads:read"],
+            "code_challenge": challenge,
+            "code_challenge_method": "plain"
+        })),
+    )
+    .await;
+    assert_eq!(plain_s, StatusCode::BAD_REQUEST);
+
+    // A member without mcp:manage cannot approve
+    let (_, team_body) = send_json(&app, Method::GET, "/team", Some(&owner_tok), None).await;
+    let member_role_id = team_body["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "member")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (_m_uid, member_email, member_tok_no_tid, _ref) =
+        register_verify_login(&app, "oauth-member").await;
+    let (inv_s, inv_body) = send_json(
+        &app,
+        Method::POST,
+        "/invitations",
+        Some(&owner_tok),
+        Some(json!({ "email": member_email, "role_id": member_role_id })),
+    )
+    .await;
+    assert_eq!(inv_s, StatusCode::CREATED);
+    let (acc_s, acc_body) = send_json(
+        &app,
+        Method::POST,
+        "/invitations/accept",
+        Some(&member_tok_no_tid),
+        Some(json!({ "token": inv_body["dev_invite_token"].as_str().unwrap() })),
+    )
+    .await;
+    assert_eq!(acc_s, StatusCode::OK);
+    let member_tok = acc_body["access_token"].as_str().unwrap().to_string();
+    let (mem_app_s, _) = send_json(
+        &app,
+        Method::POST,
+        "/oauth/authorize/approve",
+        Some(&member_tok),
+        Some(approve_body("approve", vec!["leads:read"])),
+    )
+    .await;
+    assert_eq!(
+        mem_app_s,
+        StatusCode::FORBIDDEN,
+        "member without mcp:manage must not authorize MCP clients"
+    );
+
+    // Deny returns an access_denied redirect without a code
+    let (deny_s, deny) = send_json(
+        &app,
+        Method::POST,
+        "/oauth/authorize/approve",
+        Some(&owner_tok),
+        Some(approve_body("deny", vec![])),
+    )
+    .await;
+    assert_eq!(deny_s, StatusCode::OK);
+    let deny_to = deny["redirect_to"].as_str().unwrap();
+    assert!(deny_to.starts_with(redirect_uri));
+    assert!(deny_to.contains("error=access_denied"));
+    assert!(!deny_to.contains("code="));
+
+    // Approve returns a redirect with code + state
+    let (ok_s, ok) = send_json(
+        &app,
+        Method::POST,
+        "/oauth/authorize/approve",
+        Some(&owner_tok),
+        Some(approve_body("approve", vec!["leads:read", "leads:write"])),
+    )
+    .await;
+    assert_eq!(ok_s, StatusCode::OK, "approve failed: {ok}");
+    let redirect_to = ok["redirect_to"].as_str().unwrap();
+    assert!(redirect_to.starts_with(redirect_uri));
+    assert!(redirect_to.contains("state=xyz-state"));
+    let parsed = url::Url::parse(redirect_to).unwrap();
+    let code = parsed
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .expect("code param missing")
+        .1
+        .to_string();
+
+    // Audit log records the authorization decision
+    let (_, audits) = send_json(&app, Method::GET, "/audit-logs", Some(&owner_tok), None).await;
+    assert!(audits.as_array().unwrap().iter().any(|a| {
+        a["action"] == "mcp.oauth.authorize" && a["actor_type"] == "human"
+    }));
+
+    // 5. Token exchange: wrong verifier is rejected and does not burn the code
+    let bad_verifier = "b".repeat(64);
+    let (bv_s, bv) = send_form(
+        &app,
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", redirect_uri),
+            ("client_id", client_id.as_str()),
+            ("code_verifier", bad_verifier.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(bv_s, StatusCode::BAD_REQUEST);
+    assert_eq!(bv["error"], "invalid_grant");
+
+    let (ts, tokens) = send_form(
+        &app,
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", redirect_uri),
+            ("client_id", client_id.as_str()),
+            ("code_verifier", verifier.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(ts, StatusCode::OK, "token exchange failed: {tokens}");
+    assert_eq!(tokens["token_type"], "Bearer");
+    assert_eq!(tokens["expires_in"], 3600);
+    assert_eq!(tokens["scope"], "leads:read leads:write");
+    let access_token = tokens["access_token"].as_str().unwrap().to_string();
+    let refresh_token = tokens["refresh_token"].as_str().unwrap().to_string();
+    assert!(access_token.starts_with("miq_oat_"));
+    assert!(refresh_token.starts_with("miq_ort_"));
+
+    // Authorization code is single-use
+    let (reuse_s, reuse) = send_form(
+        &app,
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", redirect_uri),
+            ("client_id", client_id.as_str()),
+            ("code_verifier", verifier.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(reuse_s, StatusCode::BAD_REQUEST);
+    assert_eq!(reuse["error"], "invalid_grant");
+
+    // 6. OAuth access token works on /mcp with only the granted scopes
+    let (_, tools) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&access_token),
+        Some(json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" })),
+    )
+    .await;
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"create_lead"));
+    assert!(!names.contains(&"complete_task"), "tasks:write was not granted");
+    assert!(!names.contains(&"create_custom_screen"), "modules:write was not granted");
+
+    let (_, created) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&access_token),
+        Some(json!({
+            "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+            "params": { "name": "create_lead", "arguments": { "full_name": "OAuth Lead Dubai" } }
+        })),
+    )
+    .await;
+    assert!(
+        created["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("created"),
+        "create_lead via OAuth failed: {created}"
+    );
+
+    let (_, audits2) = send_json(&app, Method::GET, "/audit-logs", Some(&owner_tok), None).await;
+    assert!(audits2.as_array().unwrap().iter().any(|a| {
+        a["action"] == "lead.create"
+            && a["actor_type"] == "mcp_client"
+            && a["mcp_client_id"].is_string()
+    }));
+    let (_, toks) = send_json(&app, Method::GET, "/mcp/tokens", Some(&owner_tok), None).await;
+    let oauth_row = toks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| {
+            t["name"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("OAuth: Claude Test Desktop")
+        })
+        .expect("OAuth token must be listed for revocation");
+    assert!(oauth_row["token_prefix"]
+        .as_str()
+        .unwrap()
+        .starts_with("miq_oat_"));
+
+    // 7. Refresh rotates both tokens; the old access token stops working
+    let (rf_s, rotated) = send_form(
+        &app,
+        "/oauth/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token.as_str()),
+            ("client_id", client_id.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(rf_s, StatusCode::OK, "refresh failed: {rotated}");
+    let new_access = rotated["access_token"].as_str().unwrap().to_string();
+    let new_refresh = rotated["refresh_token"].as_str().unwrap().to_string();
+    assert_ne!(new_access, access_token);
+    assert_ne!(new_refresh, refresh_token);
+
+    let (old_s, _) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&access_token),
+        Some(json!({ "jsonrpc": "2.0", "id": 9, "method": "ping" })),
+    )
+    .await;
+    assert_eq!(
+        old_s,
+        StatusCode::UNAUTHORIZED,
+        "old access token must stop working after refresh"
+    );
+    let (new_s, new_ping) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&new_access),
+        Some(json!({ "jsonrpc": "2.0", "id": 10, "method": "ping" })),
+    )
+    .await;
+    assert_eq!(new_s, StatusCode::OK);
+    assert!(new_ping["result"].is_object());
+
+    let (rr_s, rr) = send_form(
+        &app,
+        "/oauth/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token.as_str()),
+            ("client_id", client_id.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(rr_s, StatusCode::BAD_REQUEST);
+    assert_eq!(rr["error"], "invalid_grant");
+
+    // 8. Revocation kills the access token and its refresh token
+    let (rv_s, _) = send_form(&app, "/oauth/revoke", &[("token", new_access.as_str())]).await;
+    assert_eq!(rv_s, StatusCode::OK);
+    let (revoked_s, _) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&new_access),
+        Some(json!({ "jsonrpc": "2.0", "id": 11, "method": "ping" })),
+    )
+    .await;
+    assert_eq!(revoked_s, StatusCode::UNAUTHORIZED);
+    let (rr2_s, _) = send_form(
+        &app,
+        "/oauth/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", new_refresh.as_str()),
+            ("client_id", client_id.as_str()),
+        ],
+    )
+    .await;
+    assert_eq!(rr2_s, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

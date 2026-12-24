@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
   Check,
@@ -31,7 +31,9 @@ import { Input } from "@/components/ui/input";
 import { useMe } from "@/hooks/use-me";
 import {
   API_BASE_URL,
+  authorizeOAuthMcp,
   createMcpToken,
+  getOAuthClient,
   type CreateMcpTokenResponse,
 } from "@/lib/api-client";
 import {
@@ -125,6 +127,16 @@ const ACCESS_LEVELS: {
   },
 ];
 
+const ALLOWED_OAUTH_SCOPES = [
+  "leads:read",
+  "leads:write",
+  "tasks:read",
+  "tasks:write",
+  "modules:read",
+  "modules:write",
+  "marketplace:read",
+];
+
 function AuthorizePortalInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -135,6 +147,60 @@ function AuthorizePortalInner() {
     getHasSessionServerSnapshot
   );
   const { data: me, isLoading: meLoading } = useMe();
+
+  // OAuth 2.1 authorization request params (from an MCP client such as Claude or Cursor).
+  const oauthClientId = searchParams.get("client_id");
+  const oauthRedirectUri = searchParams.get("redirect_uri");
+  const oauthState = searchParams.get("state") ?? "";
+  const oauthScope = searchParams.get("scope") ?? "";
+  const oauthChallenge = searchParams.get("code_challenge") ?? "";
+  const oauthChallengeMethod = searchParams.get("code_challenge_method") ?? "";
+  const oauthResponseType = searchParams.get("response_type") ?? "";
+  const isOAuth = Boolean(oauthClientId && oauthRedirectUri);
+  const requestedScopes = React.useMemo(
+    () =>
+      Array.from(
+        new Set(
+          oauthScope
+            .split(/\s+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      ),
+    [oauthScope]
+  );
+  const oauthConfigError = React.useMemo(() => {
+    if (!isOAuth) return null;
+    if (oauthResponseType !== "code") {
+      return "Unsupported response_type. Expected 'code'.";
+    }
+    if (oauthChallengeMethod !== "S256") {
+      return "This client must use PKCE with S256.";
+    }
+    if (!/^[A-Za-z0-9_-]{43,128}$/.test(oauthChallenge)) {
+      return "Missing or invalid PKCE code_challenge.";
+    }
+    const badScope = requestedScopes.find(
+      (s) => !ALLOWED_OAUTH_SCOPES.includes(s)
+    );
+    if (badScope) {
+      return `This client requested an unsupported permission: ${badScope}.`;
+    }
+    return null;
+  }, [
+    isOAuth,
+    oauthResponseType,
+    oauthChallengeMethod,
+    oauthChallenge,
+    requestedScopes,
+  ]);
+
+  const oauthClientQuery = useQuery({
+    queryKey: ["oauth-client", oauthClientId],
+    queryFn: () => getOAuthClient(oauthClientId ?? ""),
+    enabled: isOAuth,
+    retry: false,
+  });
 
   const initialClient = searchParams.get("client") ?? "antigravity";
   const matchedPreset =
@@ -152,9 +218,16 @@ function AuthorizePortalInner() {
 
   React.useEffect(() => {
     if (hasSession === false) {
-      router.replace("/login");
+      if (isOAuth) {
+        const qs = searchParams.toString();
+        router.replace(
+          `/login?next=${encodeURIComponent(`/mcp/authorize?${qs}`)}`
+        );
+      } else {
+        router.replace("/login");
+      }
     }
-  }, [hasSession, router]);
+  }, [hasSession, router, isOAuth, searchParams]);
 
   const authorizeMutation = useMutation({
     mutationFn: () => {
@@ -172,6 +245,42 @@ function AuthorizePortalInner() {
       void queryClient.invalidateQueries({ queryKey: ["mcp-tokens"] });
     },
     onError: (err: Error) => setError(err.message),
+  });
+
+  const [oauthError, setOAuthError] = React.useState<string | null>(null);
+  const oauthApproveMutation = useMutation({
+    mutationFn: () => {
+      const level =
+        ACCESS_LEVELS.find((l) => l.id === accessLevel) ?? ACCESS_LEVELS[2];
+      const scopes = requestedScopes.length > 0 ? requestedScopes : level.scopes;
+      return authorizeOAuthMcp({
+        decision: "approve",
+        client_id: oauthClientId ?? "",
+        redirect_uri: oauthRedirectUri ?? "",
+        scopes,
+        state: oauthState || undefined,
+        code_challenge: oauthChallenge,
+        code_challenge_method: "S256",
+      });
+    },
+    onSuccess: (res) => {
+      window.location.assign(res.redirect_to);
+    },
+    onError: (err: Error) => setOAuthError(err.message),
+  });
+
+  const oauthDenyMutation = useMutation({
+    mutationFn: () =>
+      authorizeOAuthMcp({
+        decision: "deny",
+        client_id: oauthClientId ?? "",
+        redirect_uri: oauthRedirectUri ?? "",
+        state: oauthState || undefined,
+      }),
+    onSuccess: (res) => {
+      window.location.assign(res.redirect_to);
+    },
+    onError: (err: Error) => setOAuthError(err.message),
   });
 
   function selectAgent(preset: AgentPreset) {
@@ -248,7 +357,165 @@ function AuthorizePortalInner() {
       </div>
 
       <Card className="w-full max-w-xl border-border/80 shadow-sm">
-        {!issued ? (
+        {isOAuth ? (
+          <>
+            <CardHeader className="space-y-3 text-center">
+              <div className="mx-auto flex items-center justify-center gap-3">
+                <div className="flex size-11 items-center justify-center rounded-xl border border-border bg-muted/40">
+                  <BrandMark />
+                </div>
+                <ArrowLeftRight className="size-4 text-muted-foreground" />
+                <span className="inline-flex size-11 items-center justify-center rounded-xl border border-primary/30 bg-primary/10">
+                  <ShieldCheck className="size-5 text-primary" />
+                </span>
+              </div>
+              <div className="space-y-1">
+                <CardTitle className="text-lg font-semibold tracking-tight">
+                  Authorize {oauthClientQuery.data?.client_name ?? "AI client"}
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  {oauthClientQuery.data?.client_name ?? "This app"} wants access to{" "}
+                  <strong className="font-medium text-foreground">
+                    {me?.tenant.name ?? "your workspace"}
+                  </strong>{" "}
+                  as{" "}
+                  <span className="font-mono text-[11px]">{me?.user.email}</span>
+                </CardDescription>
+              </div>
+            </CardHeader>
+
+            <CardContent className="space-y-4">
+              {oauthConfigError || oauthClientQuery.isError ? (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
+                  {oauthConfigError ??
+                    "Unknown OAuth client. Ask the app to register again."}
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-muted-foreground">
+                      Requested permissions
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(requestedScopes.length > 0
+                        ? requestedScopes
+                        : (ACCESS_LEVELS.find((l) => l.id === accessLevel) ??
+                            ACCESS_LEVELS[2]).scopes
+                      ).map((scope) => (
+                        <Badge
+                          key={scope}
+                          variant="secondary"
+                          className="font-mono text-[10px] font-normal"
+                        >
+                          {scope}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+
+                  {requestedScopes.length === 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-medium text-muted-foreground">
+                        Workspace access level
+                      </p>
+                      {ACCESS_LEVELS.map((lvl) => {
+                        const selected = lvl.id === accessLevel;
+                        return (
+                          <button
+                            key={lvl.id}
+                            type="button"
+                            onClick={() => setAccessLevel(lvl.id)}
+                            className={cn(
+                              "w-full rounded-lg border px-3.5 py-3 text-left transition-colors",
+                              selected
+                                ? "border-primary bg-primary/5 ring-1 ring-primary/20"
+                                : "border-border hover:bg-muted/30"
+                            )}
+                          >
+                            <span className="text-xs font-medium text-foreground">
+                              {lvl.title}
+                            </span>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              {lvl.desc}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 px-3 py-2.5 text-[11px] text-muted-foreground">
+                    <Lock className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
+                    <span>
+                      Sign-in grants a short-lived access token. The app appears in
+                      Settings → MCP → Tokens as “OAuth: ...”; you can revoke it
+                      anytime. Permanent deletion, billing changes, and role changes
+                      are never granted.
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {!canAuthorize && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
+                  Only workspace owners or admins can authorize external agents.
+                </div>
+              )}
+
+              {oauthError && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
+                  {oauthError}
+                </div>
+              )}
+            </CardContent>
+
+            <CardFooter className="flex items-center justify-between gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  oauthDenyMutation.isPending || Boolean(oauthConfigError)
+                }
+                onClick={() => {
+                  setOAuthError(null);
+                  oauthDenyMutation.mutate();
+                }}
+              >
+                <X className="size-3.5" />
+                Deny
+              </Button>
+              <Button
+                size="sm"
+                disabled={
+                  !canAuthorize ||
+                  Boolean(oauthConfigError) ||
+                  !oauthClientQuery.data ||
+                  oauthApproveMutation.isPending
+                }
+                onClick={() => {
+                  setOAuthError(null);
+                  oauthApproveMutation.mutate();
+                }}
+              >
+                {oauthApproveMutation.isPending ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="size-3.5" />
+                )}
+                Authorize &amp; Connect
+              </Button>
+            </CardFooter>
+          </>
+        ) : !issued ? (
           <>
             <CardHeader className="space-y-4 text-center">
               <div className="mx-auto flex items-center justify-center gap-3">

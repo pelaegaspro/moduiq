@@ -64,6 +64,11 @@ export default function McpOverviewPage() {
         <p className="text-xs text-muted-foreground">
           Connect AI agents and external apps to your workspace.
         </p>
+        <p className="text-xs text-muted-foreground">
+          Claude or Cursor can use the connection URL below directly. They will
+          open a browser sign-in (OAuth) the first time, so no token copy is
+          needed.
+        </p>
       </div>
 
       {/* Clean quick-connect agent cards */}
