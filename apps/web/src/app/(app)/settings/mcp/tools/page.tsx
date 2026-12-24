@@ -43,14 +43,14 @@ const TOOLS_CATALOG: ToolDoc[] = [
     widget: "Pipeline",
     mode: "Update",
     description:
-      "Update contact fields, source, notes, or deal value on an active lead.",
+      "Update contact fields, source, notes, or deal value on an active lead. Requires the latest updated_at; stale writes are rejected.",
   },
   {
     title: "Move stage",
     widget: "Pipeline",
     mode: "Update",
     description:
-      "Move an active lead to another pipeline stage and log the change.",
+      "Move an active lead to another pipeline stage and log the change. Requires the latest updated_at; stale writes are rejected.",
   },
   {
     title: "Archive record request",
@@ -75,7 +75,8 @@ const TOOLS_CATALOG: ToolDoc[] = [
     title: "Complete task",
     widget: "Tasks",
     mode: "Update",
-    description: "Mark a follow-up task as done.",
+    description:
+      "Mark a follow-up task as done. Requires the latest updated_at; stale writes are rejected.",
   },
   {
     title: "List custom screens",
@@ -188,6 +189,9 @@ export default function McpToolsPage() {
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-foreground" />
         <p className="leading-relaxed">
           Permanent deletions, team role changes, and new organization creation are never allowed through external agents.
+        </p>
+        <p className="leading-relaxed">
+          Edit, move stage, and complete task require the record&apos;s latest updated_at. If a person changed the record first, the agent gets a conflict error and must read it again.
         </p>
       </div>
     </div>
