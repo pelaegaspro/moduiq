@@ -92,6 +92,23 @@ pub fn build_router(state: AppState) -> Router {
             "/modules/{slug}/records/{id}/restore",
             post(dynamic_modules::restore_record),
         )
+        // Screen builder drafts, publish, and rollback (runtime_pool via with_tenant_tx)
+        .route(
+            "/modules/{slug}/builder",
+            get(dynamic_modules::get_screen_builder),
+        )
+        .route(
+            "/modules/{slug}/draft",
+            post(dynamic_modules::save_screen_draft),
+        )
+        .route(
+            "/modules/{slug}/publish",
+            post(dynamic_modules::publish_screen_draft),
+        )
+        .route(
+            "/modules/{slug}/rollback",
+            post(dynamic_modules::rollback_screen),
+        )
         // Team & Roles (runtime_pool via with_tenant_tx)
         .route("/team", get(team::get_team))
         .route("/team/roles", post(team::create_role))

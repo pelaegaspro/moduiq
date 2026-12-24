@@ -808,6 +808,80 @@ export async function publishManifest(input: {
   });
 }
 
+export interface ScreenBuilderVersionDto {
+  version: string;
+  version_id: string;
+  is_current: boolean;
+  deprecated: boolean;
+  published_at: string;
+}
+
+export interface ScreenBuilderDto {
+  module_slug: string;
+  title: string;
+  visibility: string;
+  version: string | null;
+  manifest: DynamicManifestV2 | null;
+  draft: {
+    display_name: string;
+    description: string;
+    manifest: DynamicManifestV2;
+    updated_at: string;
+  } | null;
+  versions: ScreenBuilderVersionDto[];
+  updated_at: string | null;
+}
+
+export async function fetchScreenBuilder(slug: string): Promise<ScreenBuilderDto> {
+  return apiFetch<ScreenBuilderDto>(
+    `/modules/${encodeURIComponent(slug)}/builder`,
+    { auth: true }
+  );
+}
+
+export async function saveScreenDraft(
+  slug: string,
+  input: {
+    display_name: string;
+    description: string;
+    manifest: DynamicManifestV2;
+    expected_updated_at?: string | null;
+  }
+): Promise<{ module_slug: string; module_id: string; updated_at: string; display_name: string }> {
+  return apiFetch(`/modules/${encodeURIComponent(slug)}/draft`, {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify({
+      display_name: input.display_name,
+      description: input.description,
+      manifest: input.manifest,
+      expected_updated_at: input.expected_updated_at ?? null,
+    }),
+  });
+}
+
+export async function publishScreenDraft(
+  slug: string,
+  expectedUpdatedAt: string
+): Promise<{ slug: string; version: string; visibility: string }> {
+  return apiFetch(`/modules/${encodeURIComponent(slug)}/publish`, {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify({ expected_updated_at: expectedUpdatedAt }),
+  });
+}
+
+export async function rollbackScreen(
+  slug: string,
+  version: string
+): Promise<{ slug: string; version: string }> {
+  return apiFetch(`/modules/${encodeURIComponent(slug)}/rollback`, {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify({ version }),
+  });
+}
+
 export async function listModuleRecords(
   slug: string,
   options?: { include_deleted?: boolean }

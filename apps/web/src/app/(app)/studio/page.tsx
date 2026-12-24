@@ -23,7 +23,14 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { publishManifest } from "@/lib/api-client";
+import {
+  publishManifest,
+  fetchScreenBuilder,
+  saveScreenDraft,
+  publishScreenDraft,
+  rollbackScreen,
+  type ScreenBuilderDto,
+} from "@/lib/api-client";
 import {
   STUDIO_TEMPLATES,
   type DynamicFieldDef,
@@ -95,6 +102,13 @@ export default function ScreenStudioPage() {
   const [includeChart, setIncludeChart] = React.useState(true);
   const [includeBoard, setIncludeBoard] = React.useState(true);
   const [publishError, setPublishError] = React.useState<string | null>(null);
+  const [builderSlugInput, setBuilderSlugInput] = React.useState("");
+  const [builderState, setBuilderState] = React.useState<ScreenBuilderDto | null>(null);
+  const [builderLoading, setBuilderLoading] = React.useState(false);
+  const [builderError, setBuilderError] = React.useState<string | null>(null);
+  const [draftUpdatedAt, setDraftUpdatedAt] = React.useState<string | null>(null);
+  const [selectedRollbackVersion, setSelectedRollbackVersion] = React.useState("");
+  const [draftStatus, setDraftStatus] = React.useState<string | null>(null);
 
   const builtManifest = React.useMemo<DynamicManifestV2>(() => {
     const safeSlug = toSnakeKey(slug || displayName, "custom_module");
@@ -217,6 +231,94 @@ export default function ScreenStudioPage() {
     onError: (err: Error) => setPublishError(err.message),
   });
 
+  const saveDraftMutation = useMutation({
+    mutationFn: () =>
+      saveScreenDraft(builderState?.module_slug ?? builtManifest.module_slug, {
+        display_name: builtManifest.title,
+        description: builtManifest.description ?? "",
+        manifest: builtManifest,
+        expected_updated_at: draftUpdatedAt,
+      }),
+    onSuccess: (res) => {
+      setDraftUpdatedAt(res.updated_at);
+      setDraftStatus("Draft saved.");
+      void queryClient.invalidateQueries({ queryKey: ["active-manifests"] });
+    },
+    onError: (err: Error) => setDraftStatus(err.message),
+  });
+
+  const publishDraftMutation = useMutation({
+    mutationFn: () => {
+      const slug = builderState?.module_slug ?? builtManifest.module_slug;
+      if (!draftUpdatedAt) throw new Error("Save a draft first.");
+      return publishScreenDraft(slug, draftUpdatedAt);
+    },
+    onSuccess: (res) => {
+      setDraftUpdatedAt(null);
+      setDraftStatus(`Published ${res.version}.`);
+      setBuilderSlugInput(res.slug);
+      void queryClient.invalidateQueries({ queryKey: ["active-manifests"] });
+      void loadBuilder();
+    },
+    onError: (err: Error) => setDraftStatus(err.message),
+  });
+
+  const rollbackMutation = useMutation({
+    mutationFn: () => {
+      const slug = builderState?.module_slug ?? builtManifest.module_slug;
+      if (!selectedRollbackVersion) throw new Error("Select a version.");
+      return rollbackScreen(slug, selectedRollbackVersion);
+    },
+    onSuccess: (res) => {
+      setDraftStatus(`Rolled back to ${res.version}.`);
+      setBuilderSlugInput(res.slug);
+      void loadBuilder();
+    },
+    onError: (err: Error) => setDraftStatus(err.message),
+  });
+
+  async function loadBuilder() {
+    const slugToLoad = builderSlugInput.trim().toLowerCase();
+    if (!slugToLoad) return;
+    setBuilderLoading(true);
+    setBuilderError(null);
+    setDraftStatus(null);
+    try {
+      const state = await fetchScreenBuilder(slugToLoad);
+      setBuilderState(state);
+      const source = state.draft?.manifest ?? state.manifest;
+      if (source) {
+        setSlug(state.module_slug);
+        setSlugEdited(true);
+        setDisplayName(
+          state.draft?.display_name ?? state.title ?? source.title
+        );
+        setDescription(state.draft?.description ?? source.description ?? "");
+        setIcon(source.icon ?? "layers");
+        setStatuses(source.statuses ?? [{ key: "open", label: "Open" }]);
+        setFields(fieldsFromManifest(source.fields ?? []));
+        setIncludeKpis(
+          (source.widgets ?? []).some((w) => w.type === "kpi_card")
+        );
+        setIncludeChart(
+          (source.widgets ?? []).some((w) => w.type === "chart_bar")
+        );
+        setIncludeBoard(
+          (source.widgets ?? []).some((w) => w.type === "kanban_board")
+        );
+      }
+      setDraftUpdatedAt(state.draft?.updated_at ?? null);
+      if (state.versions.length > 0) {
+        setSelectedRollbackVersion(state.versions[0].version);
+      }
+    } catch (err) {
+      setBuilderError(err instanceof Error ? err.message : "Failed to load screen");
+      setBuilderState(null);
+    } finally {
+      setBuilderLoading(false);
+    }
+  }
+
   function loadTemplate(id: string) {
     const tpl = STUDIO_TEMPLATES.find((t) => t.id === id);
     if (!tpl) return;
@@ -286,6 +388,118 @@ export default function ScreenStudioPage() {
           ))}
         </div>
       </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-sm font-medium">Existing screen drafts</CardTitle>
+          <CardDescription className="text-xs">
+            Load a screen to edit its draft, publish a new version, or roll back.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="space-y-1">
+              <Label htmlFor="builder-slug" className="text-xs">
+                Screen slug
+              </Label>
+              <Input
+                id="builder-slug"
+                value={builderSlugInput}
+                onChange={(e) => setBuilderSlugInput(e.target.value)}
+                placeholder="custom_risk_matrix"
+                className="font-mono text-xs"
+              />
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={builderLoading || !builderSlugInput.trim()}
+              onClick={() => void loadBuilder()}
+            >
+              {builderLoading ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : null}
+              Load screen
+            </Button>
+          </div>
+          {builderError && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {builderError}
+            </div>
+          )}
+          {builderState && (
+            <div className="space-y-2 text-xs text-muted-foreground">
+              <div>
+                Current version: {builderState.version ?? "none"} · Status:{" "}
+                {draftUpdatedAt ? "draft pending" : "no draft"}
+              </div>
+              {draftStatus && (
+                <div className="text-foreground">{draftStatus}</div>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  disabled={saveDraftMutation.isPending}
+                  onClick={() => {
+                    setDraftStatus(null);
+                    saveDraftMutation.mutate();
+                  }}
+                >
+                  {saveDraftMutation.isPending ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : null}
+                  Save draft
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!draftUpdatedAt || publishDraftMutation.isPending}
+                  onClick={() => {
+                    setDraftStatus(null);
+                    publishDraftMutation.mutate();
+                  }}
+                >
+                  {publishDraftMutation.isPending ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : null}
+                  Publish draft
+                </Button>
+                {builderState.versions.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedRollbackVersion}
+                      onChange={(e) => setSelectedRollbackVersion(e.target.value)}
+                      className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                    >
+                      {builderState.versions.map((v) => (
+                        <option key={v.version_id} value={v.version}>
+                          {v.version}
+                          {v.is_current ? " (current)" : ""}
+                          {v.deprecated ? " (deprecated)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={rollbackMutation.isPending}
+                      onClick={() => {
+                        setDraftStatus(null);
+                        rollbackMutation.mutate();
+                      }}
+                    >
+                      {rollbackMutation.isPending ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : null}
+                      Roll back
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         {/* Left: Visual No-Code Builder (zero raw JSON exposed) */}

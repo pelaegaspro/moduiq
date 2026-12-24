@@ -952,3 +952,325 @@ pub async fn restore_record(
 
     Ok(Json(record))
 }
+
+// ---------------------------------------------------------------------------
+// Screen builder drafts, publish, and rollback (REST helpers for Studio UI)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct ScreenDraftRequest {
+    pub display_name: String,
+    pub description: String,
+    pub manifest: Value,
+    pub expected_updated_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PublishDraftRequest {
+    pub expected_updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RollbackScreenRequest {
+    pub version: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScreenBuilderDto {
+    pub module_slug: String,
+    pub title: String,
+    pub visibility: String,
+    pub version: Option<String>,
+    pub manifest: Option<Value>,
+    pub draft: Option<Value>,
+    pub versions: Vec<Value>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+pub async fn get_screen_builder(
+    State(state): State<AppState>,
+    user: TenantUser,
+    Path(slug): Path<String>,
+) -> Result<Json<ScreenBuilderDto>, AppError> {
+    let clean_slug = slug.trim().to_lowercase();
+    let tid = user.tenant_id;
+    let uid = user.user_id;
+
+    let builder = with_tenant_tx(&state, tid, uid, move |tx| {
+        Box::pin(async move {
+            sqlx::query("SELECT security.require_permission('leads:read')")
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+            let mod_row: Option<(Uuid, String, String)> = sqlx::query_as(
+                "SELECT id, visibility, display_name
+                 FROM application_engine.modules
+                 WHERE slug = $1::text::extensions.citext
+                   AND module_type = 'addon'",
+            )
+            .bind(&clean_slug)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+            let (mod_id, visibility, display_name) =
+                mod_row.ok_or_else(AppError::not_found)?;
+
+            if visibility == "private" {
+                let granted: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM application_engine.module_grants
+                        WHERE module_id = $1 AND tenant_id = $2
+                    )",
+                )
+                .bind(mod_id)
+                .bind(tid)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+                if !granted {
+                    return Err(AppError::not_found());
+                }
+            }
+
+            let current: Option<(Option<String>, Option<Value>, Option<DateTime<Utc>>)> =
+                sqlx::query_as(
+                    "SELECT mv.version, mv.manifest_json, mv.published_at
+                     FROM application_engine.tenant_installations ti
+                     JOIN application_engine.module_versions mv
+                       ON mv.id = ti.module_version_id
+                     WHERE ti.tenant_id = $1
+                       AND ti.module_id = $2
+                       AND ti.status = 'active'
+                       AND mv.is_published = TRUE
+                       AND mv.manifest_schema_version = '2.0'
+                     LIMIT 1",
+                )
+                .bind(tid)
+                .bind(mod_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+            let versions: Vec<(String, Uuid, bool, bool, DateTime<Utc>)> = sqlx::query_as(
+                "SELECT mv.version,
+                        mv.id,
+                        (mv.id = ti.module_version_id) AS is_current,
+                        (mv.deprecated_at IS NOT NULL) AS deprecated,
+                        mv.published_at
+                 FROM application_engine.tenant_installations ti
+                 JOIN application_engine.module_versions mv
+                   ON mv.module_id = ti.module_id
+                 WHERE ti.tenant_id = $1
+                   AND ti.module_id = $2
+                   AND mv.is_published = TRUE
+                   AND mv.manifest_schema_version = '2.0'
+                 ORDER BY mv.published_at DESC",
+            )
+            .bind(tid)
+            .bind(mod_id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let draft: Option<(String, String, Value, DateTime<Utc>)> = sqlx::query_as(
+                "SELECT display_name, description, manifest_json, updated_at
+                 FROM application_engine.screen_drafts
+                 WHERE tenant_id = $1 AND module_id = $2",
+            )
+            .bind(tid)
+            .bind(mod_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let version_list: Vec<Value> = versions
+                .into_iter()
+                .map(|(v, id, is_current, deprecated, published_at)| {
+                    json!({
+                        "version": v,
+                        "version_id": id,
+                        "is_current": is_current,
+                        "deprecated": deprecated,
+                        "published_at": published_at,
+                    })
+                })
+                .collect();
+
+            let (version, manifest, updated_at) = match current {
+                Some((v, m, p)) => (v, m, p),
+                None => (None, None, None),
+            };
+            let draft_updated = draft.as_ref().map(|d| d.3);
+            let draft_json = draft.map(|(dn, desc, m, ua)| {
+                json!({
+                    "display_name": dn,
+                    "description": desc,
+                    "manifest": m,
+                    "updated_at": ua,
+                })
+            });
+
+            Ok(ScreenBuilderDto {
+                module_slug: clean_slug.clone(),
+                title: display_name,
+                visibility,
+                version,
+                manifest,
+                draft: draft_json,
+                versions: version_list,
+                updated_at: draft_updated.or(updated_at),
+            })
+        })
+    })
+    .await?;
+
+    Ok(Json(builder))
+}
+
+pub async fn save_screen_draft(
+    State(state): State<AppState>,
+    user: TenantUser,
+    Path(slug): Path<String>,
+    Json(req): Json<ScreenDraftRequest>,
+) -> Result<Json<Value>, AppError> {
+    let clean_slug = slug.trim().to_lowercase();
+    let tid = user.tenant_id;
+    let uid = user.user_id;
+
+    let manifest_text = validate_manifest_v2(&req.manifest, &clean_slug)?;
+    let expected = parse_expected_updated_at(req.expected_updated_at.as_deref());
+    let slug_for_closure = clean_slug.clone();
+
+    let result = with_tenant_tx(&state, tid, uid, move |tx| {
+        Box::pin(async move {
+            sqlx::query("SELECT security.require_permission('modules:manage')")
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+            let row: (Uuid, DateTime<Utc>, String) = sqlx::query_as(
+                "SELECT module_id, draft_updated_at, status
+                 FROM security.save_screen_draft($1::citext, $2, $3, $4, $5::timestamptz)",
+            )
+            .bind(&slug_for_closure)
+            .bind(req.display_name.trim())
+            .bind(req.description.trim())
+            .bind(&manifest_text)
+            .bind(expected)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            Ok(row)
+        })
+    })
+    .await?;
+
+    Ok(Json(json!({
+        "module_slug": clean_slug,
+        "module_id": result.0,
+        "updated_at": result.1,
+        "status": result.2,
+    })))
+}
+
+pub async fn publish_screen_draft(
+    State(state): State<AppState>,
+    user: TenantUser,
+    Path(slug): Path<String>,
+    Json(req): Json<PublishDraftRequest>,
+) -> Result<Json<Value>, AppError> {
+    let clean_slug = slug.trim().to_lowercase();
+    let tid = user.tenant_id;
+    let uid = user.user_id;
+
+    let expected = parse_required_updated_at(&req.expected_updated_at)?;
+    let slug_for_closure = clean_slug.clone();
+
+    let result = with_tenant_tx(&state, tid, uid, move |tx| {
+        Box::pin(async move {
+            sqlx::query("SELECT security.require_permission('modules:manage')")
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+            let row: (Uuid, String, DateTime<Utc>) = sqlx::query_as(
+                "SELECT version_id, version, published_at
+                 FROM security.publish_screen_draft($1::citext, $2::timestamptz)",
+            )
+            .bind(&slug_for_closure)
+            .bind(expected)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            Ok(row)
+        })
+    })
+    .await?;
+
+    Ok(Json(json!({
+        "slug": clean_slug,
+        "version": result.1,
+        "version_id": result.0,
+        "published_at": result.2,
+    })))
+}
+
+pub async fn rollback_screen(
+    State(state): State<AppState>,
+    user: TenantUser,
+    Path(slug): Path<String>,
+    Json(req): Json<RollbackScreenRequest>,
+) -> Result<Json<Value>, AppError> {
+    let clean_slug = slug.trim().to_lowercase();
+    let tid = user.tenant_id;
+    let uid = user.user_id;
+    let slug_for_closure = clean_slug.clone();
+
+    let result = with_tenant_tx(&state, tid, uid, move |tx| {
+        Box::pin(async move {
+            sqlx::query("SELECT security.require_permission('modules:manage')")
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+            let row: (String, Uuid, String, String) = sqlx::query_as(
+                "SELECT version, version_id, previous_version, status
+                 FROM security.rollback_screen_version($1::citext, $2)",
+            )
+            .bind(&slug_for_closure)
+            .bind(req.version.trim())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            Ok(row)
+        })
+    })
+    .await?;
+
+    Ok(Json(json!({
+        "slug": clean_slug,
+        "version": result.0,
+        "version_id": result.1,
+        "previous_version": result.2,
+        "status": result.3,
+    })))
+}
+
+fn parse_expected_updated_at(raw: Option<&str>) -> Option<DateTime<Utc>> {
+    match raw {
+        Some(s) if !s.trim().is_empty() => DateTime::parse_from_rfc3339(s.trim())
+            .ok()
+            .map(|dt| dt.with_timezone(&Utc)),
+        _ => None,
+    }
+}
+
+fn parse_required_updated_at(raw: &str) -> Result<DateTime<Utc>, AppError> {
+    DateTime::parse_from_rfc3339(raw.trim())
+        .map(|dt| dt.with_timezone(&Utc))
+        .map_err(|_| AppError::bad_request("expected_updated_at must be a valid RFC3339 timestamp"))
+}
