@@ -373,10 +373,47 @@ pub fn validate_manifest_v2(manifest: &Value, expected_slug: &str) -> Result<Str
         if !ALLOWED_WIDGET_TYPES.contains(&wtype) {
             return Err(AppError::bad_request("Unsupported widget type."));
         }
+        let metric = wo.get("metric").and_then(Value::as_str);
+        if let Some(m) = metric {
+            if !matches!(m, "count" | "field_equals" | "sum_currency") {
+                return Err(AppError::bad_request("Unsupported KPI metric."));
+            }
+            if wtype != "kpi_card" {
+                return Err(AppError::bad_request(
+                    "Only kpi_card widgets can define a KPI metric.",
+                ));
+            }
+        }
+        if wtype == "kpi_card" {
+            let effective_metric = metric.unwrap_or("count");
+            if effective_metric != "count" && wo.get("field").and_then(Value::as_str).is_none() {
+                return Err(AppError::bad_request(
+                    "This KPI metric requires a field.",
+                ));
+            }
+            if effective_metric == "field_equals" {
+                let value = wo.get("value").and_then(Value::as_str).map(str::trim).unwrap_or("");
+                if value.is_empty() || value.len() > 200 {
+                    return Err(AppError::bad_request(
+                        "field_equals KPI requires a non-empty value.",
+                    ));
+                }
+            }
+        }
         if let Some(ref_field) = wo.get("field").and_then(Value::as_str) {
-            if !field_keys.contains(ref_field) {
+            let allow_status = wtype == "kpi_card"
+                && metric == Some("field_equals")
+                && ref_field == "status";
+            if !allow_status && !field_keys.contains(ref_field) {
                 return Err(AppError::bad_request(format!(
                     "Widget references unknown field '{ref_field}'."
+                )));
+            }
+        }
+        if let Some(gb) = wo.get("group_by").and_then(Value::as_str) {
+            if gb != "status" && !field_keys.contains(gb) {
+                return Err(AppError::bad_request(format!(
+                    "Widget groups by unknown field '{gb}'."
                 )));
             }
         }

@@ -136,6 +136,17 @@ pub fn map_sqlx_error(err: sqlx::Error) -> AppError {
                 "This module requires a Growth or Enterprise plan.",
             );
         }
+        if msg.contains("Conflict:") {
+            return AppError::conflict(
+                "Conflict: this screen draft was changed since it was read. Fetch the latest updated_at and retry.",
+            );
+        }
+        if msg.contains("Screen draft not found")
+            || msg.contains("Screen version not found")
+            || msg.contains("Screen not found")
+        {
+            return AppError::not_found();
+        }
         if msg.contains("Primary blueprint")
             || msg.contains("Cannot demote")
             || msg.contains("Cannot remove")

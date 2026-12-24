@@ -4235,3 +4235,399 @@ async fn test_p0_security_regressions() {
         assert_eq!(aud_del, StatusCode::FORBIDDEN, "leads:write-only role must not delete documents");
     }
 }
+
+#[tokio::test]
+async fn test_mcp_screen_builder_draft_publish_rollback() {
+    let (state, _permit) = test_state().await;
+    let app = routes::build_router(state);
+
+    let (_a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "sb-a").await;
+    let (_tenant_a, a_tok) = onboard(&app, &a_tok_no_tid, "sb-a", "real_estate").await;
+
+    let (_b_uid, _b_email, b_tok_no_tid, _b_ref) = register_verify_login(&app, "sb-b").await;
+    let (_tenant_b, b_tok) = onboard(&app, &b_tok_no_tid, "sb-b", "logistics").await;
+
+    let (_, ro_body) = send_json(
+        &app,
+        Method::POST,
+        "/mcp/tokens",
+        Some(&a_tok),
+        Some(json!({ "name": "Screen Reader", "scopes": ["modules:read"] })),
+    )
+    .await;
+    let ro_tok = ro_body["token"].as_str().unwrap().to_string();
+
+    let (_, w_body) = send_json(
+        &app,
+        Method::POST,
+        "/mcp/tokens",
+        Some(&a_tok),
+        Some(json!({
+            "name": "Screen Builder",
+            "scopes": ["leads:read", "leads:write", "modules:read", "modules:write"]
+        })),
+    )
+    .await;
+    let w_tok = w_body["token"].as_str().unwrap().to_string();
+
+    let (_, b_w_body) = send_json(
+        &app,
+        Method::POST,
+        "/mcp/tokens",
+        Some(&b_tok),
+        Some(json!({
+            "name": "B Builder",
+            "scopes": ["leads:read", "modules:read", "modules:write"]
+        })),
+    )
+    .await;
+    let b_w_tok = b_w_body["token"].as_str().unwrap().to_string();
+
+    let slug = format!("clinic_{}", &Uuid::new_v4().simple().to_string()[..8]);
+
+    // 1. Read-only token cannot save a draft (scope check).
+    let denied = mcp_call_tool(
+        &app,
+        &ro_tok,
+        1,
+        "save_custom_screen_draft",
+        json!({
+            "module_slug": slug,
+            "title": "Clinic Intake",
+            "statuses": [{ "key": "open", "label": "Open" }],
+            "fields": [{ "key": "patient", "label": "Patient", "type": "text", "required": true }]
+        }),
+    )
+    .await;
+    assert!(denied["error"].is_object(), "read-only token must not save drafts: {denied}");
+
+    // 2. describe_workspace returns compact screen summaries.
+    let desc = mcp_call_tool(&app, &ro_tok, 2, "describe_workspace", json!({})).await;
+    let desc_text = desc["result"]["content"][0]["text"].as_str().unwrap();
+    let desc_json: Value = serde_json::from_str(desc_text).unwrap();
+    let screens = desc_json["screens"].as_array().expect("screens array");
+    assert!(!screens.is_empty());
+    assert!(screens.iter().all(|s| s["slug"].is_string() && s["fields"].is_array()));
+
+    // 3. Save a new draft with custom KPI widgets (status, count, currency).
+    let widgets = json!([
+        { "id": "kpi_total", "type": "kpi_card", "title": "Total Patients", "metric": "count" },
+        { "id": "kpi_open", "type": "kpi_card", "title": "Open Now", "metric": "field_equals", "field": "status", "value": "open" },
+        { "id": "kpi_fee", "type": "kpi_card", "title": "Total Fees", "metric": "sum_currency", "field": "fee_aed" },
+        { "id": "chart_status", "type": "chart_bar", "title": "By Status", "group_by": "status" },
+        { "id": "table_main", "type": "data_table", "title": "Patients" },
+        { "id": "board_main", "type": "kanban_board", "title": "Board" }
+    ]);
+    let save_args = json!({
+        "module_slug": slug,
+        "title": "Clinic Intake",
+        "description": "Agent-built clinic screen",
+        "icon": "clipboard_check",
+        "statuses": [
+            { "key": "open", "label": "Open" },
+            { "key": "done", "label": "Done" }
+        ],
+        "fields": [
+            { "key": "patient", "label": "Patient", "type": "text", "required": true },
+            { "key": "fee_aed", "label": "Fee (AED)", "type": "currency_aed" }
+        ],
+        "widgets": widgets
+    });
+    let saved = mcp_call_tool(&app, &w_tok, 3, "save_custom_screen_draft", save_args.clone()).await;
+    let saved_text = saved["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("save draft failed: {saved}"));
+    let saved_json: Value = serde_json::from_str(saved_text).unwrap();
+    assert_eq!(saved_json["status"], "new", "unexpected save result: {saved_json}");
+    assert_eq!(saved_json["draft"], true);
+    let v1 = saved_json["updated_at"].as_str().unwrap().to_string();
+
+    // 4. Draft is NOT live: not in active manifests yet.
+    let (_, a_mods) = send_json(&app, Method::GET, "/modules/active/manifests", Some(&a_tok), None).await;
+    assert!(
+        !a_mods.as_array().unwrap().iter().any(|m| m["slug"] == slug),
+        "draft screen must not appear in active manifests"
+    );
+
+    // 5. get_custom_screen returns the draft manifest and custom KPI widgets.
+    let got = mcp_call_tool(&app, &ro_tok, 4, "get_custom_screen", json!({ "module_slug": slug })).await;
+    let got_json: Value =
+        serde_json::from_str(got["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let screen = &got_json["screen"];
+    assert_eq!(screen["version"], Value::Null);
+    assert_eq!(screen["live_manifest"], Value::Null);
+    let draft_updated = screen["draft"]["updated_at"].as_str().unwrap();
+    assert_eq!(
+        chrono::DateTime::parse_from_rfc3339(draft_updated)
+            .unwrap()
+            .with_timezone(&Utc),
+        chrono::DateTime::parse_from_rfc3339(&v1)
+            .unwrap()
+            .with_timezone(&Utc)
+    );
+    assert_eq!(screen["manifest"]["widgets"].as_array().unwrap().len(), 6);
+    let kpi_open = screen["manifest"]["widgets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == "kpi_open")
+        .expect("custom KPI widget must be stored");
+    assert_eq!(kpi_open["metric"], "field_equals");
+    assert_eq!(kpi_open["field"], "status");
+
+    // 6. Saving over an existing draft without expected_updated_at is rejected.
+    let no_expected = mcp_call_tool(&app, &w_tok, 5, "save_custom_screen_draft", save_args.clone()).await;
+    assert!(no_expected["error"].is_object(), "missing expected_updated_at must fail: {no_expected}");
+
+    // 7. Stale draft timestamp is rejected with a JSON-RPC conflict error.
+    let stale_save = mcp_call_tool(
+        &app,
+        &w_tok,
+        6,
+        "save_custom_screen_draft",
+        json!({
+            "module_slug": slug,
+            "title": "Clinic Intake",
+            "statuses": [{ "key": "open", "label": "Open" }],
+            "fields": [{ "key": "patient", "label": "Patient", "type": "text", "required": true }],
+            "expected_updated_at": "2000-01-01T00:00:00Z"
+        }),
+    )
+    .await;
+    assert_eq!(stale_save["error"]["code"], -32004, "stale draft save must be a conflict: {stale_save}");
+    assert!(
+        stale_save["error"]["message"].as_str().unwrap().contains("Conflict"),
+        "conflict message must be clear: {stale_save}"
+    );
+
+    // 8. Fresh save with expected_updated_at succeeds and returns a new updated_at.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let save_v2 = mcp_call_tool(
+        &app,
+        &w_tok,
+        7,
+        "save_custom_screen_draft",
+        json!({
+            "module_slug": slug,
+            "title": "Clinic Intake",
+            "description": "Agent-built clinic screen",
+            "icon": "clipboard_check",
+            "statuses": [
+                { "key": "open", "label": "Open" },
+                { "key": "done", "label": "Done" }
+            ],
+            "fields": [
+                { "key": "patient", "label": "Patient", "type": "text", "required": true },
+                { "key": "fee_aed", "label": "Fee (AED)", "type": "currency_aed" },
+                { "key": "room", "label": "Room", "type": "text" }
+            ],
+            "widgets": widgets,
+            "expected_updated_at": v1
+        }),
+    )
+    .await;
+    let save_v2_json: Value =
+        serde_json::from_str(save_v2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(save_v2_json["status"], "updated", "unexpected update result: {save_v2_json}");
+    let v2 = save_v2_json["updated_at"].as_str().unwrap().to_string();
+    assert_ne!(v1, v2, "draft updated_at must advance");
+
+    // 9. Publish with a stale draft timestamp is rejected and nothing goes live.
+    let stale_pub = mcp_call_tool(
+        &app,
+        &w_tok,
+        8,
+        "publish_custom_screen",
+        json!({ "module_slug": slug, "expected_updated_at": v1 }),
+    )
+    .await;
+    assert_eq!(stale_pub["error"]["code"], -32004, "stale publish must be a conflict: {stale_pub}");
+    let (_, a_mods) = send_json(&app, Method::GET, "/modules/active/manifests", Some(&a_tok), None).await;
+    assert!(!a_mods.as_array().unwrap().iter().any(|m| m["slug"] == slug));
+
+    // 10. Publish with the fresh timestamp creates version 1.0.0 and goes live.
+    let pub1 = mcp_call_tool(
+        &app,
+        &w_tok,
+        9,
+        "publish_custom_screen",
+        json!({ "module_slug": slug, "expected_updated_at": v2 }),
+    )
+    .await;
+    let pub1_json: Value =
+        serde_json::from_str(pub1["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(pub1_json["status"], "published", "publish failed: {pub1_json}");
+    assert_eq!(pub1_json["version"], "1.0.0");
+    let (_, a_mods) = send_json(&app, Method::GET, "/modules/active/manifests", Some(&a_tok), None).await;
+    let live = a_mods
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["slug"] == slug)
+        .expect("published screen must be live");
+    assert_eq!(live["version"], "1.0.0");
+
+    // 11. Records can be created inside the published screen via MCP.
+    let rec = mcp_call_tool(
+        &app,
+        &w_tok,
+        10,
+        "create_module_record",
+        json!({
+            "module_slug": slug,
+            "title": "Patient A",
+            "status": "open",
+            "data_json": { "patient": "Aisha", "fee_aed": 250, "room": "R1" }
+        }),
+    )
+    .await;
+    assert!(
+        rec["result"]["content"][0]["text"].as_str().unwrap().contains("Patient A"),
+        "record creation must succeed: {rec}"
+    );
+
+    // 12. Draft, then publish version 1.0.1.
+    let save_v3 = mcp_call_tool(
+        &app,
+        &w_tok,
+        11,
+        "save_custom_screen_draft",
+        save_args.clone(),
+    )
+    .await;
+    let save_v3_json: Value =
+        serde_json::from_str(save_v3["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let v3 = save_v3_json["updated_at"].as_str().unwrap().to_string();
+    let pub2 = mcp_call_tool(
+        &app,
+        &w_tok,
+        12,
+        "publish_custom_screen",
+        json!({ "module_slug": slug, "expected_updated_at": v3 }),
+    )
+    .await;
+    let pub2_json: Value =
+        serde_json::from_str(pub2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(pub2_json["version"], "1.0.1", "second publish must bump patch: {pub2_json}");
+
+    // 13. get_custom_screen shows the draft is cleared and both versions exist.
+    let got2 = mcp_call_tool(&app, &ro_tok, 13, "get_custom_screen", json!({ "module_slug": slug })).await;
+    let got2_json: Value =
+        serde_json::from_str(got2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(got2_json["screen"]["draft"], Value::Null);
+    assert_eq!(got2_json["screen"]["version"], "1.0.1");
+    assert_eq!(got2_json["screen"]["versions"].as_array().unwrap().len(), 2);
+
+    // 14. Rollback to 1.0.0 works; per-tenant rollback is recorded.
+    let rb = mcp_call_tool(
+        &app,
+        &w_tok,
+        14,
+        "rollback_custom_screen",
+        json!({ "module_slug": slug, "version": "1.0.0" }),
+    )
+    .await;
+    let rb_json: Value =
+        serde_json::from_str(rb["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(rb_json["status"], "rolled_back", "rollback failed: {rb_json}");
+    assert_eq!(rb_json["version"], "1.0.0");
+    assert_eq!(rb_json["previous_version"], "1.0.1");
+
+    let (_, a_mods) = send_json(&app, Method::GET, "/modules/active/manifests", Some(&a_tok), None).await;
+    let rolled = a_mods
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["slug"] == slug)
+        .expect("rolled back screen must still be live");
+    assert_eq!(rolled["version"], "1.0.0", "active manifest must be the rolled back version");
+    assert_eq!(rolled["manifest"]["fields"].as_array().unwrap().len(), 3);
+
+    // 15. Rolling back to the current version is a no-op; unknown version is rejected.
+    let rb_same = mcp_call_tool(
+        &app,
+        &w_tok,
+        15,
+        "rollback_custom_screen",
+        json!({ "module_slug": slug, "version": "1.0.0" }),
+    )
+    .await;
+    let rb_same_json: Value =
+        serde_json::from_str(rb_same["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(rb_same_json["status"], "unchanged");
+
+    let rb_bad = mcp_call_tool(
+        &app,
+        &w_tok,
+        16,
+        "rollback_custom_screen",
+        json!({ "module_slug": slug, "version": "9.9.9" }),
+    )
+    .await;
+    assert!(rb_bad["error"].is_object(), "unknown version must be rejected: {rb_bad}");
+
+    // 16. Invalid KPI definitions are rejected.
+    let bad_kpi = mcp_call_tool(
+        &app,
+        &w_tok,
+        17,
+        "save_custom_screen_draft",
+        json!({
+            "module_slug": format!("{slug}_bad"),
+            "title": "Bad KPI",
+            "statuses": [{ "key": "open", "label": "Open" }],
+            "fields": [{ "key": "patient", "label": "Patient", "type": "text" }],
+            "widgets": [{ "id": "kpi_x", "type": "kpi_card", "title": "Sum", "metric": "sum_currency" }]
+        }),
+    )
+    .await;
+    assert!(bad_kpi["error"].is_object(), "sum_currency KPI without field must fail: {bad_kpi}");
+
+    let bad_metric = mcp_call_tool(
+        &app,
+        &w_tok,
+        18,
+        "save_custom_screen_draft",
+        json!({
+            "module_slug": format!("{slug}_bad2"),
+            "title": "Bad Metric",
+            "statuses": [{ "key": "open", "label": "Open" }],
+            "fields": [{ "key": "patient", "label": "Patient", "type": "text" }],
+            "widgets": [{ "id": "kpi_x", "type": "kpi_card", "title": "Avg", "metric": "average" }]
+        }),
+    )
+    .await;
+    assert!(bad_metric["error"].is_object(), "unknown KPI metric must fail: {bad_metric}");
+
+    // 17. Cross-tenant isolation: tenant B cannot see, edit, publish, or roll back tenant A's screen.
+    let b_desc = mcp_call_tool(&app, &b_w_tok, 19, "describe_workspace", json!({})).await;
+    let b_desc_json: Value =
+        serde_json::from_str(b_desc["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(
+        !b_desc_json["screens"].as_array().unwrap().iter().any(|s| s["slug"] == slug),
+        "tenant B must not see tenant A's screen"
+    );
+    let b_get = mcp_call_tool(&app, &b_w_tok, 20, "get_custom_screen", json!({ "module_slug": slug })).await;
+    assert!(b_get["error"].is_object(), "tenant B must not read tenant A's screen: {b_get}");
+    let b_save = mcp_call_tool(&app, &b_w_tok, 21, "save_custom_screen_draft", save_args.clone()).await;
+    assert!(b_save["error"].is_object(), "tenant B must not save over tenant A's slug: {b_save}");
+    let b_rb = mcp_call_tool(
+        &app,
+        &b_w_tok,
+        22,
+        "rollback_custom_screen",
+        json!({ "module_slug": slug, "version": "1.0.0" }),
+    )
+    .await;
+    assert!(b_rb["error"].is_object(), "tenant B must not roll back tenant A's screen: {b_rb}");
+
+    // 18. Tenant A's screen is still at 1.0.0 after tenant B's attempts.
+    let (_, a_mods) = send_json(&app, Method::GET, "/modules/active/manifests", Some(&a_tok), None).await;
+    let still = a_mods
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["slug"] == slug)
+        .expect("screen must still be live");
+    assert_eq!(still["version"], "1.0.0");
+}

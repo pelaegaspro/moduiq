@@ -103,6 +103,27 @@ const TOOLS_CATALOG: ToolDoc[] = [
     mode: "Create",
     description: "Add new records into any custom screen in your workspace.",
   },
+  {
+    title: "Describe workspace screens",
+    widget: "Custom Screens",
+    mode: "Read",
+    description:
+      "See active screens, fields, statuses, KPIs, drafts, and saved versions before building.",
+  },
+  {
+    title: "Edit screen draft",
+    widget: "Custom Screens",
+    mode: "Update",
+    description:
+      "Save changes to fields, statuses, and KPI widgets as a draft without changing the live screen. Stale drafts are rejected.",
+  },
+  {
+    title: "Publish or roll back screen",
+    widget: "Custom Screens",
+    mode: "Update",
+    description:
+      "Publish the saved draft as the next screen version, or restore an earlier version.",
+  },
 ];
 
 const WIDGET_FILTERS = ["All", "Pipeline", "Tasks", "Custom Screens"] as const;
@@ -192,6 +213,9 @@ export default function McpToolsPage() {
         </p>
         <p className="leading-relaxed">
           Edit, move stage, and complete task require the record&apos;s latest updated_at. If a person changed the record first, the agent gets a conflict error and must read it again.
+        </p>
+        <p className="leading-relaxed">
+          Screen edits start as drafts. A draft does not change the live screen until publish. Publish and roll back keep earlier versions, so a bad change can be undone.
         </p>
       </div>
     </div>

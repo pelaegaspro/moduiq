@@ -90,3 +90,4 @@ cargo test --test security_integration
 5. **Step 5 — Auth, RBAC & security tests:** complete (`MODUIQ_ENV=test cargo test` passes).
 6. **Connector catalog:** 17 hosted MCP providers in Settings → Connected Apps (`db/migrations/019_expand_connector_providers.sql`).
 7. **MCP OAuth 2.1 sign-in:** MCP clients (Claude, Cursor) can register dynamically and sign in with PKCE in the browser instead of pasting a bearer token (`db/migrations/020_oauth_mcp_signin.sql`). Set optional `OAUTH_ISSUER` to the public API base URL so discovery metadata points to it.
+8. **Agent screen builder drafts:** MCP tools let agents describe screens, save a screen draft (fields, statuses, KPI widgets), publish it as the next version, and roll back to an earlier version (`db/migrations/021_screen_builder_drafts.sql`). Draft saves and publishes reject stale `updated_at` values. Applied on `dev` only so far.
