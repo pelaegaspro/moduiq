@@ -70,6 +70,24 @@ async fn send_json(
     (status, json)
 }
 
+async fn mcp_tools_call(
+    app: &axum::Router,
+    token: &str,
+    id: i64,
+) -> (StatusCode, Value) {
+    send_json(
+        app,
+        Method::POST,
+        "/mcp",
+        Some(token),
+        Some(json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": "list_leads", "arguments": {} }
+        })),
+    )
+    .await
+}
+
 async fn send_json_from_ip(
     app: &axum::Router,
     uri: &str,
@@ -2588,6 +2606,104 @@ async fn test_oauth_public_endpoints_rate_limited_per_ip() {
     );
     assert_eq!(body["error"], "too_many_requests");
     assert!(headers.get(header::RETRY_AFTER).is_some());
+}
+
+#[tokio::test]
+async fn test_mcp_tool_call_rate_limits_per_token_and_workspace() {
+    use moduiq_api::routes::mcp::McpRateLimiter;
+    use std::sync::Arc;
+
+    let (mut state, _permit) = test_state().await;
+    state.mcp_rate_limiter = Arc::new(McpRateLimiter::new(2, 3));
+    let app = routes::build_router(state);
+
+    let (_a_uid, _a_email, a_tok_no_tid, _a_ref) = register_verify_login(&app, "mrl-a").await;
+    let (_tenant_a, a_tok) = onboard(&app, &a_tok_no_tid, "mrl-a", "logistics").await;
+
+    let (_b_uid, _b_email, b_tok_no_tid, _b_ref) = register_verify_login(&app, "mrl-b").await;
+    let (_tenant_b, b_tok) = onboard(&app, &b_tok_no_tid, "mrl-b", "education").await;
+
+    let mut tokens: Vec<String> = Vec::new();
+    for i in 0..2 {
+        let (s, body) = send_json(
+            &app,
+            Method::POST,
+            "/mcp/tokens",
+            Some(&a_tok),
+            Some(json!({ "name": format!("Rate Token {i}"), "scopes": ["leads:read"] })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "create token failed: {body}");
+        tokens.push(body["token"].as_str().unwrap().to_string());
+    }
+    let (_, b_body) = send_json(
+        &app,
+        Method::POST,
+        "/mcp/tokens",
+        Some(&b_tok),
+        Some(json!({ "name": "Tenant B Token", "scopes": ["leads:read"] })),
+    )
+    .await;
+    let b_token = b_body["token"].as_str().unwrap().to_string();
+
+    // Token 1: two calls pass, the third hits the per-token limit (2/min)
+    for id in 1..=2 {
+        let (s, resp) = mcp_tools_call(&app, &tokens[0], id).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(resp["result"].is_object(), "call {id} should succeed: {resp}");
+    }
+    let (s, resp) = mcp_tools_call(&app, &tokens[0], 3).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        resp["error"]["code"], -32003,
+        "expected JSON-RPC rate-limit error: {resp}"
+    );
+    let msg = resp["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("token") && msg.contains('2'),
+        "token limit message must be clear: {msg}"
+    );
+
+    // Non-tool methods such as ping are not rate limited
+    let (_, ping) = send_json(
+        &app,
+        Method::POST,
+        "/mcp",
+        Some(&tokens[0]),
+        Some(json!({ "jsonrpc": "2.0", "id": 4, "method": "ping" })),
+    )
+    .await;
+    assert!(
+        ping["result"].is_object(),
+        "ping must not be rate limited: {ping}"
+    );
+
+    // Token 2: first call fits the workspace limit (3/min total), second hits it
+    let (s, resp) = mcp_tools_call(&app, &tokens[1], 5).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        resp["result"].is_object(),
+        "third workspace call should succeed: {resp}"
+    );
+    let (s, resp) = mcp_tools_call(&app, &tokens[1], 6).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        resp["error"]["code"], -32003,
+        "expected JSON-RPC workspace rate-limit error: {resp}"
+    );
+    let msg = resp["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("workspace") && msg.contains('3'),
+        "workspace limit message must be clear: {msg}"
+    );
+
+    // Another workspace keeps its own budget
+    let (s, resp) = mcp_tools_call(&app, &b_token, 7).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        resp["result"].is_object(),
+        "other workspace must not be blocked: {resp}"
+    );
 }
 
 #[tokio::test]

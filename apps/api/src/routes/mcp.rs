@@ -1,3 +1,7 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::time::{Duration as StdDuration, Instant};
+
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -11,6 +15,116 @@ use crate::db::{with_tenant_tx, AppState};
 use crate::error::{map_sqlx_error, AppError};
 use crate::extractors::TenantUser;
 use crate::security::{generate_opaque_token, hash_opaque_token};
+
+const TOOL_CALL_RATE_WINDOW: StdDuration = StdDuration::from_secs(60);
+const MAX_TRACKED_RATE_KEYS: usize = 10_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpRateLimitKind {
+    Token,
+    Workspace,
+}
+
+/// Simple in-memory per-token and per-workspace limits for MCP `tools/call`.
+/// Fails closed: a poisoned lock, a full key table, or an exhausted bucket rejects the call.
+pub struct McpRateLimiter {
+    token_limit: usize,
+    workspace_limit: usize,
+    state: Mutex<RateState>,
+}
+
+struct RateState {
+    per_token: HashMap<Uuid, VecDeque<Instant>>,
+    per_workspace: HashMap<Uuid, VecDeque<Instant>>,
+}
+
+impl McpRateLimiter {
+    pub fn new(token_per_min: usize, workspace_per_min: usize) -> Self {
+        Self {
+            token_limit: token_per_min,
+            workspace_limit: workspace_per_min,
+            state: Mutex::new(RateState {
+                per_token: HashMap::new(),
+                per_workspace: HashMap::new(),
+            }),
+        }
+    }
+
+    pub fn default_limits() -> Self {
+        Self::new(60, 300)
+    }
+
+    pub fn token_limit(&self) -> usize {
+        self.token_limit
+    }
+
+    pub fn workspace_limit(&self) -> usize {
+        self.workspace_limit
+    }
+
+    pub fn check_tool_call(
+        &self,
+        token_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<(), McpRateLimitKind> {
+        let Ok(mut state) = self.state.lock() else {
+            tracing::error!("MCP rate limiter lock is poisoned; rejecting call");
+            return Err(McpRateLimitKind::Token);
+        };
+        let now = Instant::now();
+        // Check both buckets before recording, so a workspace rejection does not
+        // burn the caller's token budget.
+        if !has_capacity(
+            &mut state.per_token,
+            token_id,
+            self.token_limit,
+            now,
+        ) {
+            return Err(McpRateLimitKind::Token);
+        }
+        if !has_capacity(
+            &mut state.per_workspace,
+            tenant_id,
+            self.workspace_limit,
+            now,
+        ) {
+            return Err(McpRateLimitKind::Workspace);
+        }
+        state.per_token.entry(token_id).or_default().push_back(now);
+        state
+            .per_workspace
+            .entry(tenant_id)
+            .or_default()
+            .push_back(now);
+        Ok(())
+    }
+}
+
+fn has_capacity<K: Eq + std::hash::Hash>(
+    map: &mut HashMap<K, VecDeque<Instant>>,
+    key: K,
+    limit: usize,
+    now: Instant,
+) -> bool {
+    if !map.contains_key(&key) && map.len() >= MAX_TRACKED_RATE_KEYS {
+        map.retain(|_, q| {
+            q.back()
+                .is_some_and(|t| now.saturating_duration_since(*t) < TOOL_CALL_RATE_WINDOW)
+        });
+        if map.len() >= MAX_TRACKED_RATE_KEYS {
+            return false;
+        }
+    }
+    let queue = map.entry(key).or_default();
+    while let Some(&oldest) = queue.front() {
+        if now.saturating_duration_since(oldest) >= TOOL_CALL_RATE_WINDOW {
+            queue.pop_front();
+        } else {
+            break;
+        }
+    }
+    queue.len() < limit
+}
 
 pub const ALLOWED_MCP_SCOPES: &[&str] = &[
     "leads:read",
@@ -632,6 +746,22 @@ pub async fn mcp_handler(
         "ping" => rpc_ok(req.id, json!({})),
         "tools/list" => rpc_ok(req.id, json!({ "tools": build_tool_catalog(&principal.scopes) })),
         "tools/call" => {
+            if let Err(kind) = state
+                .mcp_rate_limiter
+                .check_tool_call(principal.token_id, principal.tenant_id)
+            {
+                let msg = match kind {
+                    McpRateLimitKind::Token => format!(
+                        "Rate limit exceeded: this token is limited to {} MCP tool calls per minute. Retry after 60 seconds.",
+                        state.mcp_rate_limiter.token_limit()
+                    ),
+                    McpRateLimitKind::Workspace => format!(
+                        "Rate limit exceeded: this workspace is limited to {} MCP tool calls per minute. Retry after 60 seconds.",
+                        state.mcp_rate_limiter.workspace_limit()
+                    ),
+                };
+                return rpc_err(req.id, -32003, msg);
+            }
             let tool_name = req
                 .params
                 .get("name")
