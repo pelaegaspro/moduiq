@@ -14,7 +14,7 @@ The runner stores filename and SHA-256 checksum in `platform.schema_migrations`.
 Current numbering: `020_oauth_mcp_signin`, `021_screen_builder_drafts`, `022_hybrid_tenant_database`, `023_crm_pipelines_sequences_360`, `024_operations_stockroom_fleet`.
 
 ## Manual Run Order (fresh scratch branch only)
-1. **Bootstrap (`000_database_bootstrap.sql`):** Run as Neon project owner. Verify `CREATE ROLE nexora_security_definer ... BYPASSRLS` succeeds. Stop immediately if Neon restricts `BYPASSRLS`.
+1. **Bootstrap (`000_database_bootstrap.sql`):** Run as Neon project owner. Verify `CREATE ROLE moduiq_security_definer ... BYPASSRLS` succeeds. Stop immediately if Neon restricts `BYPASSRLS`.
 2. **Migrations (`001` through `005`):** Run sequentially (`psql -v ON_ERROR_STOP=1 -f ...`).
 3. **Provision Signing Key (`provision_key.sql`):** Run with a 32-byte (64-hex-char) test key via `psql 16+` `\bind`.
 4. **Verify (`verify_v2_8.sql`):** Pre-check confirms sequences + `seat_limit` default (`5`). Queries 1–5 must each return **0 rows**.

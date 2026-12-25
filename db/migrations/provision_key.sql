@@ -6,6 +6,6 @@ INSERT INTO security.internal_secrets (key_id, secret_bytes, is_active)
 VALUES ($1, decode($2, 'hex'), TRUE)
 ON CONFLICT (key_id) DO UPDATE
     SET secret_bytes = EXCLUDED.secret_bytes, is_active = TRUE, rotated_at = NOW()
-\bind :'key_id' :'secret_hex'
+\bind :key_id :secret_hex
 \g
 COMMIT;
