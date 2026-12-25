@@ -107,22 +107,50 @@ impl Window {
 
 /// Peer IP address of the TCP connection, or the unspecified address when
 /// no connection info exists (unit tests, direct router calls).
+/// When `TRUSTED_PROXY_HOPS` is set, read the client IP from `X-Forwarded-For`.
 pub struct ClientIp(pub IpAddr);
 
-impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ClientIp {
+impl axum::extract::FromRequestParts<AppState> for ClientIp {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
-        _state: &S,
+        state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let ip = parts
+        let peer = parts
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
             .map(|info| info.0.ip())
             .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-        Ok(ClientIp(ip))
+        let forwarded = parts
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok());
+        Ok(ClientIp(resolve_client_ip(
+            peer,
+            forwarded,
+            state.config.trusted_proxy_hops,
+        )))
     }
+}
+
+fn resolve_client_ip(peer: IpAddr, forwarded: Option<&str>, trusted_proxy_hops: usize) -> IpAddr {
+    if trusted_proxy_hops == 0 {
+        return peer;
+    }
+    let Some(forwarded) = forwarded else {
+        return peer;
+    };
+    let entries: Vec<&str> = forwarded
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    if entries.len() < trusted_proxy_hops {
+        return peer;
+    }
+    let index = entries.len() - trusted_proxy_hops;
+    entries[index].parse::<IpAddr>().unwrap_or(peer)
 }
 
 fn rate_limited() -> Response {
@@ -673,4 +701,47 @@ pub async fn revoke(
         return map_sqlx_error(err).into_response();
     }
     StatusCode::OK.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_client_ip;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    fn ip(last: u8) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::new(203, 0, 113, last))
+    }
+
+    #[test]
+    fn forwarded_header_is_ignored_without_trusted_proxy_hops() {
+        assert_eq!(resolve_client_ip(ip(1), Some("1.2.3.4"), 0), ip(1));
+    }
+
+    #[test]
+    fn one_trusted_proxy_uses_rightmost_forwarded_ip() {
+        assert_eq!(
+            resolve_client_ip(ip(1), Some("spoofed, 198.51.100.9"), 0),
+            ip(1)
+        );
+        assert_eq!(
+            resolve_client_ip(ip(1), Some("spoofed, 198.51.100.9"), 1),
+            IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9))
+        );
+    }
+
+    #[test]
+    fn two_trusted_proxies_use_second_ip_from_right() {
+        assert_eq!(
+            resolve_client_ip(ip(1), Some("198.51.100.9, 10.0.0.5"), 2),
+            IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9))
+        );
+    }
+
+    #[test]
+    fn missing_or_invalid_forwarded_header_falls_back_to_peer() {
+        assert_eq!(resolve_client_ip(ip(1), None, 1), ip(1));
+        assert_eq!(resolve_client_ip(ip(1), Some("not-an-ip"), 1), ip(1));
+        assert_eq!(resolve_client_ip(ip(1), Some("198.51.100.9"), 2), ip(1));
+        assert_eq!(resolve_client_ip(ip(1), Some(" "), 1), ip(1));
+    }
 }

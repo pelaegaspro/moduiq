@@ -17,6 +17,9 @@ pub struct AppConfig {
     pub cors_allow_origin: String,
     /// Public base URL of this API, used as the OAuth issuer in MCP discovery metadata.
     pub oauth_issuer: String,
+    /// Number of trusted reverse proxy hops that append `X-Forwarded-For`.
+    /// `0` means use the direct connection IP and ignore forwarded headers.
+    pub trusted_proxy_hops: usize,
 }
 
 // Redact credentials and secrets from any Debug output.
@@ -30,6 +33,7 @@ impl fmt::Debug for AppConfig {
             .field("bind_addr", &self.bind_addr)
             .field("cors_allow_origin", &self.cors_allow_origin)
             .field("oauth_issuer", &self.oauth_issuer)
+            .field("trusted_proxy_hops", &self.trusted_proxy_hops)
             .finish()
     }
 }
@@ -61,6 +65,14 @@ impl AppConfig {
             bind_addr_raw,
             cors_allow_origin,
         )?;
+
+        if let Ok(raw) = env::var("TRUSTED_PROXY_HOPS") {
+            cfg.trusted_proxy_hops =
+                parse_trusted_proxy_hops(&raw).ok_or(ConfigError::InvalidVar {
+                    name: "TRUSTED_PROXY_HOPS",
+                    reason: "must be an integer from 0 to 5",
+                })?;
+        }
 
         if let Ok(raw) = env::var("OAUTH_ISSUER") {
             let trimmed = raw.trim();
@@ -124,6 +136,7 @@ impl AppConfig {
             bind_addr,
             cors_allow_origin,
             oauth_issuer: format!("http://{bind_addr}"),
+            trusted_proxy_hops: 0,
         })
     }
 }
@@ -140,6 +153,15 @@ fn normalize_issuer(raw: &str) -> Option<String> {
         return None;
     }
     Some(url.as_str().trim_end_matches('/').to_string())
+}
+
+fn parse_trusted_proxy_hops(raw: &str) -> Option<usize> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Some(0);
+    }
+    let hops: usize = trimmed.parse().ok()?;
+    (hops <= 5).then_some(hops)
 }
 
 fn required_var(name: &'static str) -> Result<String, ConfigError> {
@@ -232,6 +254,17 @@ mod tests {
         )
         .unwrap_err();
         assert!(err2.to_string().contains("AUTH_DATABASE_URL"));
+    }
+
+    #[test]
+    fn trusted_proxy_hops_are_bounded() {
+        assert_eq!(parse_trusted_proxy_hops("0"), Some(0));
+        assert_eq!(parse_trusted_proxy_hops(" 1 "), Some(1));
+        assert_eq!(parse_trusted_proxy_hops("5"), Some(5));
+        assert_eq!(parse_trusted_proxy_hops(""), Some(0));
+        assert_eq!(parse_trusted_proxy_hops("6"), None);
+        assert_eq!(parse_trusted_proxy_hops("-1"), None);
+        assert_eq!(parse_trusted_proxy_hops("proxy"), None);
     }
 
     #[test]

@@ -20,8 +20,8 @@ Meta Ads / WhatsApp Lead Ingestion (via n8n webhooks)
   - **Project ID:** `holy-mud-37631755`
   - **Target Branch:** `dev` (integration tests), `production`
   - **Schema Version:** `v2.8`
-  - **Executed on `dev`:** Migrations `000`–`024`
-  - **Executed on `production`:** Migrations `000`–`019`; `020`–`024` pending
+  - **Executed on `dev`:** Migrations `000`–`026`
+  - **Executed on `production`:** Migrations `000`–`024`; `025`–`026` pending
   - **Roles:** `moduiq_auth` for `auth_pool`, `moduiq_runtime` for `runtime_pool`
 - **Automations:** Self-hosted **n8n** (Meta Ads / WhatsApp ingestion webhooks & follow-up workflows)
 - **File Storage:** **Cloudflare R2** (documents, attachments, invoice PDFs)
@@ -33,7 +33,7 @@ Meta Ads / WhatsApp Lead Ingestion (via n8n webhooks)
 ### Layout
 - `apps/api` — **Rust** (Axum, `sqlx`, Tokio, Argon2id, HMAC-SHA256)
 - `apps/web` — **Next.js** (App Router, TypeScript, Tailwind CSS)
-- `db/migrations` — Neon PostgreSQL SQL migrations (`000`–`024`), migration runner, and helper scripts
+- `db/migrations` — Neon PostgreSQL SQL migrations (`000`–`026`), migration runner, and helper scripts
 - `docs/` — Product, UI, and architecture documentation
 
 ### Frontend UI Stack (`apps/web`, 100% Open-Source)

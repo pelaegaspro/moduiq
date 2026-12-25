@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::config::{AppConfig, AUTH_ROLE, RUNTIME_ROLE};
 use crate::error::{map_sqlx_error, AppError};
+use crate::routes::auth_rate_limit::AuthRateLimiter;
 use crate::routes::mcp::McpRateLimiter;
 use crate::routes::oauth::OAuthRateLimiter;
 use crate::security::{derive_jwt_key, sign_user_context, DB_CTX_TTL_SECS};
@@ -24,6 +25,7 @@ pub struct AppState {
     pub runtime_pool: PgPool,
     pub config: AppConfig,
     pub jwt_secret: Vec<u8>,
+    pub auth_rate_limiter: Arc<AuthRateLimiter>,
     pub oauth_rate_limiter: Arc<OAuthRateLimiter>,
     pub mcp_rate_limiter: Arc<McpRateLimiter>,
 }
@@ -65,6 +67,7 @@ impl AppState {
             runtime_pool,
             config,
             jwt_secret,
+            auth_rate_limiter: Arc::new(AuthRateLimiter::default_limits()),
             oauth_rate_limiter: Arc::new(OAuthRateLimiter::default_limits()),
             mcp_rate_limiter: Arc::new(McpRateLimiter::default_limits()),
         })

@@ -58,6 +58,19 @@ async fn send_json(
             .unwrap(),
         None => builder.body(Body::empty()).unwrap(),
     };
+    let mut req = req;
+    // Use a unique client IP per request so shared rate-limit rows from one
+    // test run do not block another test or a rerun in the same minute.
+    let random = Uuid::new_v4();
+    let bytes = random.as_bytes();
+    let ip = std::net::IpAddr::V4(std::net::Ipv4Addr::new(
+        10, bytes[0], bytes[1], bytes[2],
+    ));
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::new(
+            ip,
+            40000,
+        )));
 
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
@@ -119,6 +132,35 @@ async fn send_json_from_ip(
         .method(Method::POST)
         .uri(uri)
         .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let mut req = req;
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(ip));
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, headers, json)
+}
+
+async fn send_json_from_ip_with_xff(
+    app: &axum::Router,
+    uri: &str,
+    ip: std::net::SocketAddr,
+    forwarded_for: &str,
+    body: Value,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-forwarded-for", forwarded_for)
         .body(Body::from(body.to_string()))
         .unwrap();
     let mut req = req;
@@ -4630,4 +4672,348 @@ async fn test_mcp_screen_builder_draft_publish_rollback() {
         .find(|m| m["slug"] == slug)
         .expect("screen must still be live");
     assert_eq!(still["version"], "1.0.0");
+}
+
+#[tokio::test]
+async fn test_password_reset_flow_revokes_sessions_and_prevents_reuse() {
+    let (state, _permit) = test_state().await;
+    let app = routes::build_router(state);
+    let (_user_id, email, _access, refresh) = register_verify_login(&app, "pwreset").await;
+
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        "/auth/password-reset/request",
+        None,
+        Some(json!({ "email": email })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "reset request failed: {body}");
+    assert_eq!(body["ok"], true);
+    let reset_token = body["dev_reset_token"]
+        .as_str()
+        .expect("dev reset token missing")
+        .to_string();
+
+    let new_password = "NewModuIQ!StrongPass2026";
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        "/auth/password-reset/confirm",
+        None,
+        Some(json!({ "token": reset_token, "new_password": new_password })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "reset confirm failed: {body}");
+    assert_eq!(body["reset"], true);
+
+    // Existing refresh sessions are revoked by the reset.
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/auth/refresh",
+        None,
+        Some(json!({ "refresh_token": refresh })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // The old password no longer works, and the new one does.
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/auth/login",
+        None,
+        Some(json!({ "email": email, "password": "ModuIQ!StrongTestPassword2026" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        "/auth/login",
+        None,
+        Some(json!({ "email": email, "password": new_password })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "login with new password failed: {body}");
+
+    // A reset token is single-use.
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        "/auth/password-reset/confirm",
+        None,
+        Some(json!({
+            "token": reset_token,
+            "new_password": "AnotherModuIQ!StrongPass2026"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Unknown email returns the same OK response and never exposes a token.
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        "/auth/password-reset/request",
+        None,
+        Some(json!({ "email": "nobody-pwreset@moduiq-test.local" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
+    assert!(body.get("dev_reset_token").is_none());
+}
+
+#[tokio::test]
+async fn test_unverified_login_is_rejected() {
+    let (state, _permit) = test_state().await;
+    let app = routes::build_router(state);
+    let uniq = Uuid::new_v4().simple().to_string();
+    let email = format!("unverified-{uniq}@moduiq-test.local");
+    let password = "ModuIQ!StrongTestPassword2026";
+
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        "/auth/register",
+        None,
+        Some(json!({
+            "email": email,
+            "password": password,
+            "full_name": "Unverified User"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "register failed: {body}");
+
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        "/auth/login",
+        None,
+        Some(json!({ "email": email, "password": password })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "unverified login must be rejected: {body}"
+    );
+    assert_eq!(
+        body["error"]["message"],
+        "Verify your email before signing in."
+    );
+}
+
+#[tokio::test]
+async fn test_auth_and_password_reset_routes_are_rate_limited() {
+    use moduiq_api::routes::auth_rate_limit::{AuthRateLimiter, AuthRateLimits};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::sync::Arc;
+
+    let (mut state, _permit) = test_state().await;
+    state.auth_rate_limiter = Arc::new(AuthRateLimiter::new(AuthRateLimits {
+        register_ip: 2,
+        login_ip: 2,
+        login_email: 1,
+        verify_ip: 2,
+        refresh_ip: 2,
+        reset_request_ip: 2,
+        reset_request_email: 1,
+        reset_confirm_ip: 2,
+    }));
+    let app = routes::build_router(state);
+
+    let random = Uuid::new_v4();
+    let bytes = random.as_bytes();
+    let ip_a = SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::new(10, bytes[0], bytes[1], bytes[2])),
+        40000,
+    );
+    let ip_b = SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::new(11, bytes[3], bytes[4], bytes[5])),
+        40000,
+    );
+    let email = |label: &str| {
+        format!(
+            "auth-limit-{label}-{}@moduiq-test.local",
+            Uuid::new_v4().simple()
+        )
+    };
+    let wrong_login = |addr: &str| json!({ "email": addr, "password": "WrongPassword!2026" });
+
+    // Login IP bucket: two attempts reach auth, the third is blocked.
+    let login_a = email("login-a");
+    let login_b = email("login-b");
+    let login_c = email("login-c");
+    for label in [&login_a, &login_b] {
+        let (status, _, body) =
+            send_json_from_ip(&app, "/auth/login", ip_a, wrong_login(label)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "login under limit: {body}");
+    }
+    let (status, headers, body) =
+        send_json_from_ip(&app, "/auth/login", ip_a, wrong_login(&login_c)).await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "third login from same IP must be blocked: {body}"
+    );
+    assert_eq!(body["error"]["code"], "too_many_requests");
+    assert_eq!(
+        headers
+            .get(header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok()),
+        Some("60")
+    );
+
+    // Login email bucket is shared across IPs, while a fresh email keeps its own bucket.
+    let (status, _, _) =
+        send_json_from_ip(&app, "/auth/login", ip_b, wrong_login(&login_a)).await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "same email from another IP must be blocked"
+    );
+    let login_d = email("login-d");
+    let (status, _, body) =
+        send_json_from_ip(&app, "/auth/login", ip_b, wrong_login(&login_d)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "fresh email should pass: {body}");
+
+    // Password reset request: email bucket and IP bucket both apply.
+    let reset_a = email("reset-a");
+    let reset_b = email("reset-b");
+    let reset_c = email("reset-c");
+    for label in [&reset_a, &reset_b] {
+        let (status, _, body) = send_json_from_ip(
+            &app,
+            "/auth/password-reset/request",
+            ip_b,
+            json!({ "email": label }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "reset request under limit: {body}");
+    }
+    let (status, _, body) = send_json_from_ip(
+        &app,
+        "/auth/password-reset/request",
+        ip_b,
+        json!({ "email": reset_c }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "third reset request from same IP must be blocked: {body}"
+    );
+
+    // Reusing reset_a from a new IP still hits the per-email bucket.
+    let (status, _, body) = send_json_from_ip(
+        &app,
+        "/auth/password-reset/request",
+        ip_a,
+        json!({ "email": reset_a }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "same reset email from another IP must be blocked: {body}"
+    );
+    let reset_d = email("reset-d");
+    let (status, _, body) = send_json_from_ip(
+        &app,
+        "/auth/password-reset/request",
+        ip_a,
+        json!({ "email": reset_d }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "fresh reset email should pass: {body}");
+}
+
+#[tokio::test]
+async fn test_auth_rate_limit_uses_forwarded_ip_when_proxy_hops_configured() {
+    use moduiq_api::routes::auth_rate_limit::{AuthRateLimiter, AuthRateLimits};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::sync::Arc;
+
+    let (mut state, _permit) = test_state().await;
+    state.config.trusted_proxy_hops = 1;
+    state.auth_rate_limiter = Arc::new(AuthRateLimiter::new(AuthRateLimits {
+        register_ip: 100,
+        login_ip: 1,
+        login_email: 100,
+        verify_ip: 100,
+        refresh_ip: 100,
+        reset_request_ip: 100,
+        reset_request_email: 100,
+        reset_confirm_ip: 100,
+    }));
+    let app = routes::build_router(state);
+
+    let random = Uuid::new_v4();
+    let bytes = random.as_bytes();
+    let peer = SocketAddr::new(
+        IpAddr::V4(Ipv4Addr::new(10, bytes[0], bytes[1], bytes[2])),
+        40000,
+    );
+    let client_a = format!("198.51.100.{}", 10 + (bytes[3] as u16 % 200));
+    let mut client_b = format!("198.51.100.{}", 10 + (bytes[4] as u16 % 200));
+    if client_b == client_a {
+        client_b = format!("203.0.113.{}", 10 + (bytes[5] as u16 % 200));
+    }
+    let email = |label: &str| {
+        format!(
+            "proxy-limit-{label}-{}@moduiq-test.local",
+            Uuid::new_v4().simple()
+        )
+    };
+    let wrong = |addr: &str| json!({ "email": addr, "password": "WrongPassword!2026" });
+
+    // The leftmost entry is attacker-controlled. With one trusted hop, the
+    // rightmost entry is the real client IP.
+    let xff_a = format!("203.0.113.250, {client_a}");
+    let login_a = email("proxy-a");
+    let (status, _, body) = send_json_from_ip_with_xff(
+        &app,
+        "/auth/login",
+        peer,
+        &xff_a,
+        wrong(&login_a),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "first proxied login: {body}");
+
+    let login_b = email("proxy-b");
+    let (status, _, body) = send_json_from_ip_with_xff(
+        &app,
+        "/auth/login",
+        peer,
+        &xff_a,
+        wrong(&login_b),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "same forwarded client IP must be limited: {body}"
+    );
+
+    let login_c = email("proxy-c");
+    let xff_b = format!("203.0.113.250, {client_b}");
+    let (status, _, body) = send_json_from_ip_with_xff(
+        &app,
+        "/auth/login",
+        peer,
+        &xff_b,
+        wrong(&login_c),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "different forwarded client IP must not be blocked: {body}"
+    );
 }

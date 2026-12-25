@@ -45,6 +45,15 @@ export interface VerifyEmailResponse {
   user_id: string;
 }
 
+export interface PasswordResetRequestResponse {
+  ok: boolean;
+  dev_reset_token?: string;
+}
+
+export interface ResetPasswordResponse {
+  reset: boolean;
+}
+
 export interface AuthTokenResponse {
   access_token: string;
   refresh_token: string;
@@ -246,6 +255,25 @@ export async function verifyEmailToken(
   return apiFetch<VerifyEmailResponse>("/auth/verify-email", {
     method: "POST",
     body: JSON.stringify({ token }),
+  });
+}
+
+export async function requestPasswordReset(
+  email: string
+): Promise<PasswordResetRequestResponse> {
+  return apiFetch<PasswordResetRequestResponse>("/auth/password-reset/request", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function resetPassword(input: {
+  token: string;
+  new_password: string;
+}): Promise<ResetPasswordResponse> {
+  return apiFetch<ResetPasswordResponse>("/auth/password-reset/confirm", {
+    method: "POST",
+    body: JSON.stringify(input),
   });
 }
 

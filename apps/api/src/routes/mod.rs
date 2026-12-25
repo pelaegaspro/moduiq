@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod auth_rate_limit;
 pub mod billing;
 pub mod briefing;
 pub mod connectors;
@@ -32,6 +33,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/verify-email", post(auth::verify_email))
         .route("/auth/login", post(auth::login))
         .route("/auth/refresh", post(auth::refresh))
+        .route(
+            "/auth/password-reset/request",
+            post(auth::request_password_reset),
+        )
+        .route("/auth/password-reset/confirm", post(auth::reset_password))
         // Onboarding (auth_pool / moduiq_auth)
         .route("/tenants/onboard", post(tenants::onboard_tenant))
         // Invitations (create/list/revoke on runtime_pool via with_tenant_tx; accept on auth_pool)

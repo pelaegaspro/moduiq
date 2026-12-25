@@ -6,10 +6,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::db::AppState;
+use crate::email as email_service;
 use crate::error::{map_sqlx_error, AppError};
+use crate::routes::oauth::ClientIp;
 use crate::security::{
     generate_opaque_token, hash_opaque_token, hash_password, mint_access_token, verify_password,
-    ACCESS_TOKEN_TTL_MINUTES, EMAIL_VERIFY_TTL_HOURS, REFRESH_TOKEN_TTL_DAYS,
+    ACCESS_TOKEN_TTL_MINUTES, EMAIL_VERIFY_TTL_HOURS, PASSWORD_RESET_TTL_MINUTES,
+    REFRESH_TOKEN_TTL_DAYS,
 };
 
 #[derive(Debug, Deserialize)]
@@ -36,6 +39,29 @@ pub struct VerifyEmailRequest {
 pub struct VerifyEmailResponse {
     pub verified: bool,
     pub user_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PasswordResetRequest {
+    pub email: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PasswordResetRequestResponse {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dev_reset_token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResetPasswordRequest {
+    pub token: String,
+    pub new_password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ResetPasswordResponse {
+    pub reset: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,17 +99,21 @@ pub struct RefreshRequest {
     pub tenant_id: Option<Uuid>,
 }
 
-fn include_dev_tokens() -> bool {
-    matches!(
-        std::env::var("MODUIQ_ENV").as_deref(),
-        Ok("dev") | Ok("development") | Ok("test")
-    )
-}
-
 pub async fn register(
     State(state): State<AppState>,
+    client: ClientIp,
     Json(req): Json<RegisterRequest>,
 ) -> Result<(StatusCode, Json<RegisterResponse>), AppError> {
+    if !state
+        .auth_rate_limiter
+        .allow_register(&state.auth_pool, client.0)
+        .await?
+    {
+        return Err(AppError::too_many_requests(
+            "Too many registration attempts. Try again later.",
+        ));
+    }
+
     let email = req.email.trim().to_lowercase();
     let full_name = req.full_name.trim().to_string();
 
@@ -98,6 +128,7 @@ pub async fn register(
     if full_name.is_empty() || full_name.len() > 120 {
         return Err(AppError::bad_request("Full name is required."));
     }
+    email_service::require_delivery_or_dev()?;
 
     let password_hash = tokio::task::spawn_blocking(move || hash_password(&req.password))
         .await
@@ -130,20 +161,45 @@ pub async fn register(
     .await
     .map_err(map_sqlx_error)?;
 
+    let verification_link = format!(
+        "{}/login?verify_token={}",
+        email_service::web_base_url(),
+        raw_token
+    );
+    let body = format!(
+        "Welcome to ModuIQ.\n\nVerify your email with this link:\n{}\n\nOr enter this token:\n{}\n\nThis link expires in 24 hours.",
+        verification_link, raw_token
+    );
+    tokio::spawn(async move {
+        if let Err(err) = email_service::send(&email, "Verify your ModuIQ email", &body).await {
+            tracing::error!(error = %err, "verification email failed");
+        }
+    });
+
     Ok((
         StatusCode::CREATED,
         Json(RegisterResponse {
             user_id,
             email_verification_required: true,
-            dev_verification_token: include_dev_tokens().then_some(raw_token),
+            dev_verification_token: email_service::is_dev_or_test().then_some(raw_token),
         }),
     ))
 }
 
 pub async fn verify_email(
     State(state): State<AppState>,
+    client: ClientIp,
     Json(req): Json<VerifyEmailRequest>,
 ) -> Result<Json<VerifyEmailResponse>, AppError> {
+    if !state
+        .auth_rate_limiter
+        .allow_verify(&state.auth_pool, client.0)
+        .await?
+    {
+        return Err(AppError::too_many_requests(
+            "Too many verification attempts. Try again later.",
+        ));
+    }
     let token = req.token.trim();
     if token.is_empty() {
         return Err(AppError::bad_request("Verification token is required."));
@@ -166,11 +222,145 @@ pub async fn verify_email(
     }))
 }
 
+pub async fn request_password_reset(
+    State(state): State<AppState>,
+    client: ClientIp,
+    Json(req): Json<PasswordResetRequest>,
+) -> Result<Json<PasswordResetRequestResponse>, AppError> {
+    let email = req.email.trim().to_lowercase();
+    if !state
+        .auth_rate_limiter
+        .allow_reset_request(&state.auth_pool, client.0, &email)
+        .await?
+    {
+        return Err(AppError::too_many_requests(
+            "Too many password reset requests. Try again later.",
+        ));
+    }
+    if email.is_empty() || !email.contains('@') {
+        return Err(AppError::bad_request("A valid email address is required."));
+    }
+    email_service::require_delivery_or_dev()?;
+
+    let row: Option<(Uuid, String, bool, String, Option<chrono::DateTime<Utc>>)> =
+        sqlx::query_as(
+            "SELECT id, password_hash, is_super_admin, status, email_verified_at \
+             FROM security.lookup_user_for_login($1::text::extensions.citext)",
+        )
+        .bind(&email)
+        .fetch_optional(&state.auth_pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+    let mut dev_reset_token = None;
+    if let Some((user_id, _password_hash, _is_super_admin, _status, _verified_at)) = row {
+        let raw_token = generate_opaque_token();
+        let token_hash = hash_opaque_token(&raw_token);
+        let expires_at = Utc::now() + Duration::minutes(PASSWORD_RESET_TTL_MINUTES);
+
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT security.create_password_reset_token($1, $2, $3)",
+        )
+        .bind(user_id)
+        .bind(&token_hash)
+        .bind(expires_at)
+        .fetch_one(&state.auth_pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+        let reset_link = format!(
+            "{}/reset-password?token={}",
+            email_service::web_base_url(),
+            raw_token
+        );
+        let body = format!(
+            "A password reset was requested for your ModuIQ account.\n\nUse this link:\n{}\n\nOr enter this token:\n{}\n\nThis link expires in {} minutes. If you did not request this, ignore this email.",
+            reset_link, raw_token, PASSWORD_RESET_TTL_MINUTES
+        );
+        tokio::spawn(async move {
+            if let Err(err) =
+                email_service::send(&email, "Reset your ModuIQ password", &body).await
+            {
+                tracing::error!(error = %err, "password reset email failed");
+            }
+        });
+
+        if email_service::is_dev_or_test() {
+            dev_reset_token = Some(raw_token);
+        }
+    }
+
+    // Always return the same response so the endpoint does not reveal account existence.
+    Ok(Json(PasswordResetRequestResponse {
+        ok: true,
+        dev_reset_token,
+    }))
+}
+
+pub async fn reset_password(
+    State(state): State<AppState>,
+    client: ClientIp,
+    Json(req): Json<ResetPasswordRequest>,
+) -> Result<Json<ResetPasswordResponse>, AppError> {
+    if !state
+        .auth_rate_limiter
+        .allow_reset_confirm(&state.auth_pool, client.0)
+        .await?
+    {
+        return Err(AppError::too_many_requests(
+            "Too many password reset attempts. Try again later.",
+        ));
+    }
+    let token = req.token.trim();
+    if token.is_empty() {
+        return Err(AppError::bad_request("Password reset token is required."));
+    }
+    if req.new_password.len() < 12 {
+        return Err(AppError::bad_request(
+            "Password must be at least 12 characters long.",
+        ));
+    }
+
+    let new_password = req.new_password;
+    let password_hash =
+        tokio::task::spawn_blocking(move || hash_password(&new_password))
+            .await
+            .map_err(|_| AppError::internal())?
+            .map_err(|_| AppError::internal())?;
+    let token_hash = hash_opaque_token(token);
+
+    let user_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT security.consume_password_reset($1, $2)")
+            .bind(&token_hash)
+            .bind(&password_hash)
+            .fetch_one(&state.auth_pool)
+            .await
+            .map_err(map_sqlx_error)?;
+
+    if user_id.is_none() {
+        return Err(AppError::bad_request(
+            "Invalid or expired password reset token.",
+        ));
+    }
+
+    Ok(Json(ResetPasswordResponse { reset: true }))
+}
+
 pub async fn login(
     State(state): State<AppState>,
+    client: ClientIp,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<AuthTokenResponse>, AppError> {
     let email = req.email.trim().to_lowercase();
+    if !state
+        .auth_rate_limiter
+        .allow_login(&state.auth_pool, client.0, &email)
+        .await?
+    {
+        return Err(AppError::too_many_requests(
+            "Too many sign-in attempts. Try again later.",
+        ));
+    }
     if email.is_empty() || req.password.is_empty() {
         return Err(AppError::unauthorized());
     }
@@ -185,7 +375,7 @@ pub async fn login(
         .await
         .map_err(map_sqlx_error)?;
 
-    let (user_id, password_hash, _is_super_admin, _status, _verified_at) =
+    let (user_id, password_hash, _is_super_admin, _status, verified_at) =
         row.ok_or_else(AppError::unauthorized)?;
 
     let pw = req.password;
@@ -195,6 +385,11 @@ pub async fn login(
         .map_err(|_| AppError::internal())?;
     if !ok {
         return Err(AppError::unauthorized());
+    }
+    if verified_at.is_none() {
+        return Err(AppError::bad_request(
+            "Verify your email before signing in.",
+        ));
     }
 
     let memberships = list_memberships(&state, user_id).await?;
@@ -230,8 +425,18 @@ pub async fn login(
 
 pub async fn refresh(
     State(state): State<AppState>,
+    client: ClientIp,
     Json(req): Json<RefreshRequest>,
 ) -> Result<Json<AuthTokenResponse>, AppError> {
+    if !state
+        .auth_rate_limiter
+        .allow_refresh(&state.auth_pool, client.0)
+        .await?
+    {
+        return Err(AppError::too_many_requests(
+            "Too many session refresh attempts. Try again later.",
+        ));
+    }
     let old_token = req.refresh_token.trim();
     if old_token.is_empty() {
         return Err(AppError::unauthorized());

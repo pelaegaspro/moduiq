@@ -64,6 +64,13 @@ function LoginContent() {
 
   // Verify email field
   const [verifyToken, setVerifyToken] = React.useState("");
+  const verifyTokenParam = searchParams.get("verify_token");
+
+  React.useEffect(() => {
+    if (!verifyTokenParam) return;
+    setVerifyToken(verifyTokenParam);
+    setTab("verify");
+  }, [verifyTokenParam]);
 
   function switchTab(next: AuthTab) {
     setTab(next);
@@ -299,17 +306,12 @@ function LoginContent() {
                       <Label htmlFor="signin-password" className="text-xs">
                         Password
                       </Label>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setError(
-                            "Password reset UI is planned next; contact your workspace admin or reset via API."
-                          )
-                        }
+                      <Link
+                        href="/reset-password"
                         className="text-[11px] text-muted-foreground transition-colors hover:text-foreground"
                       >
                         Forgot password?
-                      </button>
+                      </Link>
                     </div>
                     <Input
                       id="signin-password"

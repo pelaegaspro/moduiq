@@ -16,6 +16,7 @@ type HmacSha256 = Hmac<Sha256>;
 pub const ACCESS_TOKEN_TTL_MINUTES: i64 = 15;
 pub const REFRESH_TOKEN_TTL_DAYS: i64 = 30;
 pub const EMAIL_VERIFY_TTL_HOURS: i64 = 24;
+pub const PASSWORD_RESET_TTL_MINUTES: i64 = 60;
 pub const INVITE_TTL_DAYS: i64 = 7;
 pub const DB_CTX_TTL_SECS: i64 = 60;
 
