@@ -1,6 +1,41 @@
 # ModuIQ — Production Go-Live Runbook
 
-All migrations (`000`–`020`) and the private `moduiq-documents` storage bucket are already provisioned and verified on Neon `production` (`br-delicate-scene-bgug0tqy`).
+Production (`br-delicate-scene-bgug0tqy`) has migrations `000`–`019` applied.
+Migrations `020`–`024` are pending. They are applied on `dev` and verified there.
+The private `moduiq-documents` storage bucket is already provisioned.
+
+## 0. Prepare and Apply Pending Migrations (Do This Before Deploying New Code)
+
+1. **Take a backup first.** Create a Neon branch or snapshot from `production` and keep it until the rollout is verified.
+2. **Set the migration URL out of band.** Never put this URL in `.env`, `apps/api`, `apps/web`, or Git.
+   ```bash
+   export MIGRATION_DATABASE_URL="$(neon connection-string production)"
+   ```
+3. **Preflight (read-only):**
+   ```bash
+   python db/migrate.py preflight
+   ```
+   Confirm the pending list is `020`–`024` and no marker warning shows drift.
+4. **Baseline `000`–`019` once.** This creates `platform.schema_migrations` and records the already-applied migrations without running them:
+   ```bash
+   python db/migrate.py baseline --through 019
+   ```
+5. **Dry run the pending migrations:**
+   ```bash
+   python db/migrate.py apply --dry-run
+   ```
+   Expected order: `020_oauth_mcp_signin.sql`, `021_screen_builder_drafts.sql`, `022_hybrid_tenant_database.sql`, `023_crm_pipelines_sequences_360.sql`, `024_operations_stockroom_fleet.sql`.
+6. **Apply them:**
+   ```bash
+   python db/migrate.py apply
+   ```
+   Each file runs in its own transaction. A failure stops the run and rolls back that file.
+7. **Check the result:**
+   ```bash
+   python db/migrate.py status
+   ```
+   Pending must be `0`. Re-run `preflight` and confirm the markers are present.
+8. **Do not edit applied migration files.** Checksums are enforced. Add a new numbered migration instead.
 
 ## 1. Provision Production Credentials (Out-of-Band)
 1. **Database login-role passwords** (run as `neondb_owner` on Neon `production`):

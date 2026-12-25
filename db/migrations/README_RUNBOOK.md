@@ -1,6 +1,19 @@
 # Nexora OS — Phase 1A v2.8 Scratch Neon Branch Runbook
 
-## Run Order
+## Tracked Migrations (preferred)
+Use `db/migrate.py` with `MIGRATION_DATABASE_URL` set to the owner/migration role. Never use a runtime API role.
+
+- `python db/migrate.py preflight` — read-only check of markers and pending files
+- `python db/migrate.py baseline --through 019` — record an existing database without running SQL
+- `python db/migrate.py apply --dry-run` — list pending migrations
+- `python db/migrate.py apply` — apply pending migrations, one transaction each
+- `python db/migrate.py status` — show applied and pending migrations
+
+The runner stores filename and SHA-256 checksum in `platform.schema_migrations`. Duplicate numbers, edited applied files, and checksum mismatches stop the run.
+
+Current numbering: `020_oauth_mcp_signin`, `021_screen_builder_drafts`, `022_hybrid_tenant_database`, `023_crm_pipelines_sequences_360`, `024_operations_stockroom_fleet`.
+
+## Manual Run Order (fresh scratch branch only)
 1. **Bootstrap (`000_database_bootstrap.sql`):** Run as Neon project owner. Verify `CREATE ROLE nexora_security_definer ... BYPASSRLS` succeeds. Stop immediately if Neon restricts `BYPASSRLS`.
 2. **Migrations (`001` through `005`):** Run sequentially (`psql -v ON_ERROR_STOP=1 -f ...`).
 3. **Provision Signing Key (`provision_key.sql`):** Run with a 32-byte (64-hex-char) test key via `psql 16+` `\bind`.
