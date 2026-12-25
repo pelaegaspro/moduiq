@@ -1,4 +1,5 @@
 import {
+  Boxes,
   CheckSquare,
   FolderOpen,
   Kanban,
@@ -7,6 +8,8 @@ import {
   Puzzle,
   Receipt,
   Settings,
+  Truck,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import type { MeResponse } from "@/lib/api-client";
@@ -53,6 +56,30 @@ export const NAV_ITEMS: NavItem[] = [
     title: "Quotations",
     href: "/quotes",
     icon: Receipt,
+    section: "workspace",
+    permission: "leads:read",
+    ready: true,
+  },
+  {
+    title: "Sequences",
+    href: "/sequences",
+    icon: Workflow,
+    section: "workspace",
+    permission: "leads:read",
+    ready: true,
+  },
+  {
+    title: "Stockroom",
+    href: "/stockroom",
+    icon: Boxes,
+    section: "workspace",
+    permission: "leads:read",
+    ready: true,
+  },
+  {
+    title: "Fleet Dispatch",
+    href: "/fleet",
+    icon: Truck,
     section: "workspace",
     permission: "leads:read",
     ready: true,
@@ -115,7 +142,12 @@ export function filterNavForMe(
 }
 
 export function getRouteTitle(pathname: string): string {
+  if (pathname === "/stockroom") return "Stockroom & Fulfillment";
+  if (pathname === "/fleet") return "Fleet Dispatch";
+  if (pathname === "/sequences") return "Sequences & Automation";
+  if (pathname.startsWith("/leads/")) return "Contact 360° Record";
   if (pathname === "/settings/team") return "Team & Roles";
+  if (pathname === "/settings/database") return "Database & SQL";
   if (pathname === "/settings/billing") return "Billing & Audit";
   if (pathname === "/settings/mcp") return "MCP Overview";
   if (pathname === "/settings/mcp/tokens") return "Access Tokens";

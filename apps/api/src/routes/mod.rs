@@ -3,19 +3,25 @@ pub mod auth_rate_limit;
 pub mod billing;
 pub mod briefing;
 pub mod connectors;
+pub mod crm_migrate;
 pub mod documents;
 pub mod dynamic_modules;
 pub mod health;
 pub mod invitations;
+pub mod lead_360;
 pub mod leads;
 pub mod marketplace;
 pub mod mcp;
 pub mod me;
 pub mod oauth;
+pub mod operations;
+pub mod pipelines;
 pub mod quotations;
 pub mod safety;
+pub mod sequences;
 pub mod tasks;
 pub mod team;
+pub mod tenant_db;
 pub mod tenants;
 pub mod user_views;
 pub mod webhooks;
@@ -52,6 +58,7 @@ pub fn build_router(state: AppState) -> Router {
         // CRM Leads (runtime_pool via with_tenant_tx)
         .route("/leads", get(leads::list_leads).post(leads::create_lead))
         .route("/leads/import", post(leads::import_leads))
+        .route("/crm/migrate/fetch", post(crm_migrate::fetch_and_import))
         .route(
             "/leads/{id}",
             get(leads::get_lead)
@@ -59,6 +66,34 @@ pub fn build_router(state: AppState) -> Router {
                 .delete(leads::delete_lead),
         )
         .route("/leads/{id}/restore", post(leads::restore_lead))
+        .route("/leads/{id}/360", get(lead_360::get_lead_360))
+        .route("/leads/{id}/activities", post(lead_360::create_lead_activity))
+        .route("/leads/{id}/score", post(lead_360::recalculate_lead_score))
+        // Multi-Pipeline Deals & Stage Probabilities
+        .route(
+            "/pipelines",
+            get(pipelines::list_pipelines).post(pipelines::create_pipeline),
+        )
+        .route("/pipelines/{id}", patch(pipelines::update_pipeline))
+        // Email & WhatsApp Follow-Up Sequences
+        .route(
+            "/sequences",
+            get(sequences::list_sequences).post(sequences::create_sequence),
+        )
+        .route(
+            "/sequences/{id}",
+            patch(sequences::update_sequence).delete(sequences::delete_sequence),
+        )
+        .route("/sequences/{id}/enroll", post(sequences::enroll_lead))
+        .route("/enrollments/{id}", patch(sequences::update_enrollment))
+        .route("/enrollments/{id}/advance", post(sequences::advance_enrollment))
+        // Stockroom Fulfillment & Fleet Dispatch
+        .route(
+            "/operations/orders",
+            get(operations::list_orders).post(operations::create_order),
+        )
+        .route("/operations/orders/{id}", patch(operations::update_order))
+        .route("/operations/seed", post(operations::seed_sample_operations))
         // CRM Tasks & Follow-ups (runtime_pool via with_tenant_tx)
         .route("/tasks", get(tasks::list_tasks).post(tasks::create_task))
         .route(
@@ -146,7 +181,12 @@ pub fn build_router(state: AppState) -> Router {
         // Weekly Voice Call Briefing (runtime_pool via with_tenant_tx)
         .route("/briefing/weekly", get(briefing::get_weekly_briefing))
         .route("/briefing/weekly/call-now", post(briefing::trigger_weekly_call))
-        // Billing, Quotas & Audit Logs (runtime_pool via with_tenant_tx)
+        // Hybrid Shared / Dedicated Tenant Database & Read-Only SQL Explorer
+        .route(
+            "/settings/database",
+            get(tenant_db::get_database_settings).put(tenant_db::update_database_settings),
+        )
+        .route("/settings/database/query", post(tenant_db::run_readonly_sql))
         .route("/billing", get(billing::get_billing))
         .route("/audit-logs", get(billing::list_audit_logs))
         // HITL Safety Approval Queue (runtime_pool via with_tenant_tx)

@@ -348,6 +348,12 @@ export interface LeadDto {
   custom_data: Record<string, string>;
   activity_log: LeadActivityEvent[];
   created_by: string | null;
+  pipeline_id?: string | null;
+  stage_id?: string | null;
+  expected_close_date?: string | null;
+  lost_reason?: string | null;
+  score_breakdown?: Record<string, unknown>;
+  last_contacted_at?: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -383,6 +389,10 @@ export interface UpdateLeadInput {
   custom_data?: Record<string, string>;
   append_note?: string;
   append_kind?: "note" | "whatsapp" | "n8n" | "call";
+  pipeline_id?: string | null;
+  stage_id?: string | null;
+  expected_close_date?: string | null;
+  lost_reason?: string | null;
 }
 
 export interface TaskDto {
@@ -1326,5 +1336,422 @@ export async function deleteDocument(id: string): Promise<void> {
   return apiFetch<void>(`/documents/${encodeURIComponent(id)}`, {
     method: "DELETE",
     auth: true,
+  });
+}
+
+// --- Contact 360° Record, Pipelines, Sequences & Lead Scoring ---
+
+export interface LeadActivityDto {
+  id: string;
+  lead_id: string;
+  kind: "note" | "call" | "email" | "meeting" | "whatsapp" | "stage_change" | "sequence" | "system" | string;
+  subject: string;
+  body: string;
+  outcome: string | null;
+  duration_minutes: number | null;
+  metadata: Record<string, unknown>;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface PipelineStageDto {
+  id: string;
+  pipeline_id: string;
+  key: string;
+  label: string;
+  color: string;
+  probability: number;
+  position: number;
+  is_won: boolean;
+  is_lost: boolean;
+}
+
+export interface PipelineDto {
+  id: string;
+  tenant_id: string;
+  name: string;
+  description: string;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+  stages: PipelineStageDto[];
+}
+
+export interface SequenceStepDto {
+  id: string;
+  sequence_id: string;
+  step_order: number;
+  delay_days: number;
+  channel: "email" | "whatsapp" | "task" | string;
+  subject: string;
+  body_template: string;
+}
+
+export interface SequenceDto {
+  id: string;
+  tenant_id: string;
+  name: string;
+  description: string;
+  channel: "email" | "whatsapp" | "mixed" | string;
+  is_active: boolean;
+  enrolled_count: number;
+  created_at: string;
+  updated_at: string;
+  steps: SequenceStepDto[];
+}
+
+export interface EnrollmentDto {
+  id: string;
+  sequence_id: string;
+  sequence_name: string;
+  lead_id: string;
+  status: "active" | "paused" | "completed" | "unenrolled" | string;
+  current_step: number;
+  total_steps: number;
+  next_run_at: string | null;
+  enrolled_at: string;
+  completed_at: string | null;
+}
+
+export interface Lead360Response {
+  lead: LeadDto;
+  activities: LeadActivityDto[];
+  tasks: {
+    id: string;
+    title: string;
+    status: string;
+    priority: string;
+    due_date: string | null;
+    created_at: string;
+  }[];
+  quotations: {
+    id: string;
+    quote_number: string;
+    currency: string;
+    total_amount: number;
+    status: string;
+    valid_until: string | null;
+    created_at: string;
+  }[];
+  documents: {
+    id: string;
+    file_name: string;
+    doc_type: string;
+    is_verified: boolean;
+    expiry_date: string | null;
+    created_at: string;
+  }[];
+  enrollments: EnrollmentDto[];
+}
+
+export interface LeadScoreResponse {
+  lead_id: string;
+  ai_score: number;
+  score_breakdown: Record<string, unknown>;
+}
+
+export async function getLead360(leadId: string): Promise<Lead360Response> {
+  return apiFetch<Lead360Response>(`/leads/${encodeURIComponent(leadId)}/360`, {
+    auth: true,
+  });
+}
+
+export async function createLeadActivity(
+  leadId: string,
+  input: {
+    kind: string;
+    subject?: string;
+    body: string;
+    outcome?: string;
+    duration_minutes?: number;
+  }
+): Promise<LeadActivityDto> {
+  return apiFetch<LeadActivityDto>(
+    `/leads/${encodeURIComponent(leadId)}/activities`,
+    {
+      method: "POST",
+      auth: true,
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function recalculateLeadScore(
+  leadId: string
+): Promise<LeadScoreResponse> {
+  return apiFetch<LeadScoreResponse>(
+    `/leads/${encodeURIComponent(leadId)}/score`,
+    {
+      method: "POST",
+      auth: true,
+    }
+  );
+}
+
+export async function listPipelines(): Promise<PipelineDto[]> {
+  return apiFetch<PipelineDto[]>("/pipelines", { auth: true });
+}
+
+export async function createPipeline(input: {
+  name: string;
+  description?: string;
+  is_default?: boolean;
+  stages?: {
+    key: string;
+    label: string;
+    color?: string;
+    probability: number;
+    is_won?: boolean;
+    is_lost?: boolean;
+  }[];
+}): Promise<PipelineDto> {
+  return apiFetch<PipelineDto>("/pipelines", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function listSequences(): Promise<SequenceDto[]> {
+  return apiFetch<SequenceDto[]>("/sequences", { auth: true });
+}
+
+export async function createSequence(input: {
+  name: string;
+  description?: string;
+  channel: string;
+  is_active?: boolean;
+  steps: {
+    delay_days: number;
+    channel: string;
+    subject?: string;
+    body_template: string;
+  }[];
+}): Promise<SequenceDto> {
+  return apiFetch<SequenceDto>("/sequences", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateSequence(
+  id: string,
+  input: {
+    name?: string;
+    description?: string;
+    channel?: string;
+    is_active?: boolean;
+    steps?: {
+      delay_days: number;
+      channel: string;
+      subject?: string;
+      body_template: string;
+    }[];
+  }
+): Promise<SequenceDto> {
+  return apiFetch<SequenceDto>(`/sequences/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteSequence(id: string): Promise<void> {
+  return apiFetch<void>(`/sequences/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+export async function enrollLeadInSequence(
+  sequenceId: string,
+  leadId: string
+): Promise<EnrollmentDto> {
+  return apiFetch<EnrollmentDto>(
+    `/sequences/${encodeURIComponent(sequenceId)}/enroll`,
+    {
+      method: "POST",
+      auth: true,
+      body: JSON.stringify({ lead_id: leadId }),
+    }
+  );
+}
+
+export async function updateEnrollmentStatus(
+  enrollmentId: string,
+  status: "active" | "paused" | "completed" | "unenrolled"
+): Promise<EnrollmentDto> {
+  return apiFetch<EnrollmentDto>(
+    `/enrollments/${encodeURIComponent(enrollmentId)}`,
+    {
+      method: "PATCH",
+      auth: true,
+      body: JSON.stringify({ status }),
+    }
+  );
+}
+
+export async function advanceEnrollment(
+  enrollmentId: string
+): Promise<EnrollmentDto> {
+  return apiFetch<EnrollmentDto>(
+    `/enrollments/${encodeURIComponent(enrollmentId)}/advance`,
+    {
+      method: "POST",
+      auth: true,
+    }
+  );
+}
+
+export interface DirectCrmMigrateResponse {
+  provider: string;
+  dry_run: boolean;
+  pages_fetched: number;
+  fetched_count: number;
+  created_count: number;
+  updated_count: number;
+  skipped_count: number;
+  preview: {
+    external_id: string;
+    record_type: string;
+    full_name: string;
+    email: string | null;
+    phone: string | null;
+    company_name: string | null;
+    stage: string;
+    estimated_value_aed: number;
+  }[];
+}
+
+export async function fetchAndMigrateFromCrm(input: {
+  provider: "hubspot" | "pipedrive" | "zoho" | "salesforce" | "airtable";
+  api_token: string;
+  target_scope?: string;
+  entity_mode?: "contacts" | "deals" | "both";
+  duplicate_mode?: "update" | "skip";
+  max_records?: number;
+  dry_run?: boolean;
+}): Promise<DirectCrmMigrateResponse> {
+  return apiFetch<DirectCrmMigrateResponse>("/crm/migrate/fetch", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+// --- Stockroom Fulfillment & Fleet Dispatch ---
+
+export interface FulfillmentOrderDto {
+  id: string;
+  tenant_id: string;
+  lead_id: string | null;
+  order_number: string;
+  customer_name: string;
+  warehouse_zone: string;
+  shelf_bin: string;
+  items_count: number;
+  order_value_aed: number;
+  status: "queued" | "picking" | "packed" | "dispatched" | "delivered" | string;
+  tracking_code: string;
+  vehicle_code: string | null;
+  driver_name: string | null;
+  route_name: string | null;
+  eta_minutes: number | null;
+  speed_kmh: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listFulfillmentOrders(): Promise<FulfillmentOrderDto[]> {
+  return apiFetch<FulfillmentOrderDto[]>("/operations/orders", { auth: true });
+}
+
+export async function createFulfillmentOrder(input: {
+  lead_id?: string | null;
+  customer_name: string;
+  warehouse_zone?: string;
+  shelf_bin?: string;
+  items_count?: number;
+  order_value_aed?: number;
+}): Promise<FulfillmentOrderDto> {
+  return apiFetch<FulfillmentOrderDto>("/operations/orders", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateFulfillmentOrder(
+  id: string,
+  input: {
+    status?: string;
+    warehouse_zone?: string;
+    shelf_bin?: string;
+    vehicle_code?: string;
+    driver_name?: string;
+    route_name?: string;
+    eta_minutes?: number;
+    speed_kmh?: number;
+  }
+): Promise<FulfillmentOrderDto> {
+  return apiFetch<FulfillmentOrderDto>(
+    `/operations/orders/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      auth: true,
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function seedSampleOperations(): Promise<FulfillmentOrderDto[]> {
+  return apiFetch<FulfillmentOrderDto[]>("/operations/seed", {
+    method: "POST",
+    auth: true,
+  });
+}
+
+// --- Hybrid Shared / Dedicated Tenant Database & Read-Only SQL Explorer ---
+
+export interface TenantDatabaseDto {
+  db_mode: "shared" | "dedicated" | string;
+  dedicated_db_status: "none" | "connected" | "error" | string;
+  dedicated_db_updated_at: string | null;
+  copied?: {
+    leads: number;
+    tasks: number;
+    quotations: number;
+    fulfillment_orders: number;
+  };
+}
+
+export interface ReadOnlySqlResponse {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+}
+
+export async function getTenantDatabaseSettings(): Promise<TenantDatabaseDto> {
+  return apiFetch<TenantDatabaseDto>("/settings/database", { auth: true });
+}
+
+export async function updateTenantDatabaseSettings(input: {
+  db_mode: "shared" | "dedicated";
+  database_url?: string;
+  copy_existing_data?: boolean;
+}): Promise<TenantDatabaseDto> {
+  return apiFetch<TenantDatabaseDto>("/settings/database", {
+    method: "PUT",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function runReadOnlySql(sql: string): Promise<ReadOnlySqlResponse> {
+  return apiFetch<ReadOnlySqlResponse>("/settings/database/query", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify({ sql }),
   });
 }

@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link2, Loader2, Pause, Play, Trash2 } from "lucide-react";
+import { Check, Copy, FileSpreadsheet, KeyRound, Link2, Loader2, Pause, Play, Trash2, Webhook } from "lucide-react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,10 +17,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import {
+  API_BASE_URL,
   createConnector,
   deleteConnector,
+  fetchAndMigrateFromCrm,
   listConnectors,
   updateConnector,
+  type DirectCrmMigrateResponse,
 } from "@/lib/api-client";
 
 const PROVIDER_OPTIONS = [
@@ -70,6 +74,57 @@ export default function ConnectorsSettingsPage() {
   const [endpointUrl, setEndpointUrl] = React.useState("https://");
   const [secretToken, setSecretToken] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
+  const [copiedWebhook, setCopiedWebhook] = React.useState(false);
+  const [copiedSnippet, setCopiedSnippet] = React.useState(false);
+
+  // Direct old-CRM fetch & import state
+  const [migrateProvider, setMigrateProvider] = React.useState<
+    "hubspot" | "pipedrive" | "zoho" | "salesforce" | "airtable"
+  >("hubspot");
+  const [migrateToken, setMigrateToken] = React.useState("");
+  const [migrateScope, setMigrateScope] = React.useState("");
+  const [migrateEntityMode, setMigrateEntityMode] = React.useState<"both" | "contacts" | "deals">("both");
+  const [migrateDupMode, setMigrateDupMode] = React.useState<"update" | "skip">("update");
+  const [migrateLimit, setMigrateLimit] = React.useState("500");
+  const [migrateResult, setMigrateResult] = React.useState<DirectCrmMigrateResponse | null>(null);
+  const [migrateError, setMigrateError] = React.useState<string | null>(null);
+
+  const migrateMutation = useMutation({
+    mutationFn: (dryRun: boolean) =>
+      fetchAndMigrateFromCrm({
+        provider: migrateProvider,
+        api_token: migrateToken.trim(),
+        target_scope: migrateScope.trim() || undefined,
+        entity_mode: migrateEntityMode,
+        duplicate_mode: migrateDupMode,
+        max_records: Number(migrateLimit) || 500,
+        dry_run: dryRun,
+      }),
+    onSuccess: (res) => {
+      setMigrateError(null);
+      setMigrateResult(res);
+      if (!res.dry_run) {
+        void queryClient.invalidateQueries({ queryKey: ["leads"] });
+      }
+    },
+    onError: (err: Error) => {
+      setMigrateError(err.message);
+    },
+  });
+
+  const webhookUrl = `${API_BASE_URL}/webhooks/inbound`;
+  const curlSnippet = `curl -X POST "${webhookUrl}" \\\n  -H "Authorization: Bearer YOUR_MODUIQ_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{"full_name":"Sara Al Mansoori","phone":"+971501234567","email":"sara@example.ae","source":"website","estimated_value_aed":450}'`;
+
+  function copyText(text: string, which: "webhook" | "snippet") {
+    void navigator.clipboard.writeText(text);
+    if (which === "webhook") {
+      setCopiedWebhook(true);
+      setTimeout(() => setCopiedWebhook(false), 2000);
+    } else {
+      setCopiedSnippet(true);
+      setTimeout(() => setCopiedSnippet(false), 2000);
+    }
+  }
 
   const connectorsQuery = useQuery({
     queryKey: ["connectors"],
@@ -120,6 +175,195 @@ export default function ConnectorsSettingsPage() {
         <p className="text-xs text-muted-foreground">
           Link external services to your workspace. Credentials are protected automatically on the server.
         </p>
+      </div>
+
+      {/* Quick Connect & Old CRM Migration */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                <Webhook className="size-4 text-primary" /> Connect Your Website / Storefront
+              </CardTitle>
+              <Link href="/settings/mcp/tokens">
+                <Button variant="outline" size="sm" className="h-7 gap-1 text-[11px]">
+                  <KeyRound className="size-3" /> Get API Token
+                </Button>
+              </Link>
+            </div>
+            <CardDescription className="text-xs">
+              Send leads, checkouts, or WhatsApp events from Shopify, WooCommerce, Next.js, or n8n.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2.5 text-xs">
+            <div className="flex items-center gap-1.5">
+              <Input readOnly value={webhookUrl} className="h-8 font-mono text-[11px]" />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 gap-1 text-xs"
+                onClick={() => copyText(webhookUrl, "webhook")}
+              >
+                {copiedWebhook ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                {copiedWebhook ? "Copied" : "Copy URL"}
+              </Button>
+            </div>
+            <div className="flex items-center justify-between rounded-md border border-border bg-muted/30 px-2.5 py-2">
+              <span className="truncate font-mono text-[11px] text-muted-foreground">
+                POST /webhooks/inbound · Bearer token (leads:write)
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                onClick={() => copyText(curlSnippet, "snippet")}
+              >
+                {copiedSnippet ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
+                {copiedSnippet ? "Copied cURL" : "Copy cURL"}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                <FileSpreadsheet className="size-4 text-primary" /> Direct Fetch from Old CRM
+              </CardTitle>
+              <Link href="/leads?import=1">
+                <Button variant="ghost" size="sm" className="h-7 text-[11px]">
+                  Or upload CSV/Excel
+                </Button>
+              </Link>
+            </div>
+            <CardDescription className="text-xs">
+              Paste your old CRM API token to fetch contacts &amp; deals directly into ModuIQ—no CSV needed.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2.5 text-xs">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <select
+                value={migrateProvider}
+                onChange={(e) => {
+                  setMigrateProvider(e.target.value as typeof migrateProvider);
+                  setMigrateResult(null);
+                  setMigrateError(null);
+                }}
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="hubspot">HubSpot (Private App Token)</option>
+                <option value="pipedrive">Pipedrive (API Token)</option>
+                <option value="zoho">Zoho CRM (OAuth Token)</option>
+                <option value="salesforce">Salesforce (Access Token)</option>
+                <option value="airtable">Airtable (Personal Access Token)</option>
+              </select>
+              <Input
+                type="password"
+                placeholder="Paste CRM API key / token…"
+                value={migrateToken}
+                onChange={(e) => setMigrateToken(e.target.value)}
+                className="h-8 text-xs"
+              />
+            </div>
+
+            {(migrateProvider === "zoho" ||
+              migrateProvider === "salesforce" ||
+              migrateProvider === "airtable") && (
+              <Input
+                placeholder={
+                  migrateProvider === "zoho"
+                    ? "Zoho region: com, ae, in, or eu (default: com)"
+                    : migrateProvider === "salesforce"
+                      ? "Instance host (e.g. yourorg.my.salesforce.com)"
+                      : "Base & Table (e.g. appXXXXXXXX/Contacts)"
+                }
+                value={migrateScope}
+                onChange={(e) => setMigrateScope(e.target.value)}
+                className="h-8 text-xs"
+              />
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                value={migrateEntityMode}
+                onChange={(e) => setMigrateEntityMode(e.target.value as typeof migrateEntityMode)}
+                className="h-8 rounded-md border border-input bg-background px-2 text-[11px]"
+              >
+                <option value="both">Contacts + Deals</option>
+                <option value="contacts">Contacts Only</option>
+                <option value="deals">Deals Only</option>
+              </select>
+              <select
+                value={migrateDupMode}
+                onChange={(e) => setMigrateDupMode(e.target.value as typeof migrateDupMode)}
+                className="h-8 rounded-md border border-input bg-background px-2 text-[11px]"
+              >
+                <option value="update">Update Duplicates</option>
+                <option value="skip">Skip Duplicates</option>
+              </select>
+              <select
+                value={migrateLimit}
+                onChange={(e) => setMigrateLimit(e.target.value)}
+                className="h-8 rounded-md border border-input bg-background px-2 text-[11px]"
+              >
+                <option value="100">Up to 100</option>
+                <option value="500">Up to 500</option>
+                <option value="1000">Up to 1,000</option>
+                <option value="2000">Up to 2,000</option>
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                disabled={!migrateToken.trim() || migrateMutation.isPending}
+                onClick={() => migrateMutation.mutate(true)}
+              >
+                {migrateMutation.isPending ? <Loader2 className="mr-1 size-3 animate-spin" /> : null}
+                Preview Records
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 text-xs"
+                disabled={!migrateToken.trim() || migrateMutation.isPending}
+                onClick={() => migrateMutation.mutate(false)}
+              >
+                Fetch &amp; Import Now
+              </Button>
+            </div>
+
+            {migrateError && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+                {migrateError}
+              </div>
+            )}
+
+            {migrateResult && (
+              <div className="rounded-md border border-border bg-muted/30 px-2.5 py-2 text-[11px] space-y-1.5">
+                <div className="font-medium">
+                  {migrateResult.dry_run
+                    ? `Preview: ${migrateResult.fetched_count} records across ${migrateResult.pages_fetched} API page(s).`
+                    : `Done (${migrateResult.pages_fetched} pages): ${migrateResult.created_count} created, ${migrateResult.updated_count} updated, ${migrateResult.skipped_count} skipped.`}
+                </div>
+                {migrateResult.preview.slice(0, 4).map((p, idx) => (
+                  <div key={idx} className="flex items-center justify-between gap-2 text-muted-foreground">
+                    <span className="truncate">
+                      • [{p.record_type}] {p.full_name} {p.email ? `(${p.email})` : ""}
+                    </span>
+                    <span className="shrink-0 capitalize">{p.stage}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
       <Card>

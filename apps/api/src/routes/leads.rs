@@ -1,7 +1,7 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -38,6 +38,12 @@ pub struct LeadDto {
     pub custom_data: Value,
     pub activity_log: Value,
     pub created_by: Option<Uuid>,
+    pub pipeline_id: Option<Uuid>,
+    pub stage_id: Option<Uuid>,
+    pub expected_close_date: Option<NaiveDate>,
+    pub lost_reason: Option<String>,
+    pub score_breakdown: Value,
+    pub last_contacted_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
@@ -51,6 +57,8 @@ pub struct ListLeadsQuery {
     pub stage: Option<String>,
     pub q: Option<String>,
     pub include_deleted: Option<bool>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -107,12 +115,18 @@ pub struct UpdateLeadRequest {
     /// Optional note / automation log entry to append to `activity_log`.
     pub append_note: Option<String>,
     pub append_kind: Option<String>,
+    pub pipeline_id: Option<Uuid>,
+    pub stage_id: Option<Uuid>,
+    pub expected_close_date: Option<NaiveDate>,
+    pub lost_reason: Option<String>,
 }
 
 const LEAD_COLUMNS: &str = "\
     id, tenant_id, full_name, phone, email::text AS email, company_name, \
     source, stage, position, estimated_value_aed::float8 AS estimated_value_aed, \
-    ai_score, assigned_to, notes, custom_data, activity_log, created_by, created_at, updated_at, \
+    ai_score, assigned_to, notes, custom_data, activity_log, created_by, \
+    pipeline_id, stage_id, expected_close_date, lost_reason, score_breakdown, last_contacted_at, \
+    created_at, updated_at, \
     deleted_at, deleted_by, deleted_by_actor_type, delete_reason";
 
 fn validate_stage(stage: &str) -> Result<(), AppError> {
@@ -146,6 +160,8 @@ pub async fn list_leads(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let limit = query.limit.unwrap_or(500).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
     let sql = format!(
         "SELECT {LEAD_COLUMNS} FROM crm.leads \
          WHERE ($1::bool OR deleted_at IS NULL) \
@@ -154,7 +170,8 @@ pub async fn list_leads(
                 OR COALESCE(company_name, '') ILIKE '%' || $3 || '%' \
                 OR COALESCE(phone, '') ILIKE '%' || $3 || '%' \
                 OR COALESCE(email::text, '') ILIKE '%' || $3 || '%') \
-         ORDER BY deleted_at NULLS FIRST, stage ASC, position ASC, created_at DESC"
+         ORDER BY deleted_at NULLS FIRST, stage ASC, position ASC, created_at DESC \
+         LIMIT $4 OFFSET $5"
     );
 
     let leads = with_tenant_tx(&state, user.user_id, user.tenant_id, move |tx| {
@@ -175,6 +192,8 @@ pub async fn list_leads(
                 .bind(include_deleted)
                 .bind(stage_filter)
                 .bind(search)
+                .bind(limit)
+                .bind(offset)
                 .fetch_all(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -430,10 +449,19 @@ pub async fn update_lead(
                     assigned_to = COALESCE($11, assigned_to), \
                     notes = COALESCE($12, notes), \
                     activity_log = $13, \
-                    custom_data = CASE WHEN $14::jsonb IS NULL THEN custom_data ELSE custom_data || $14::jsonb END \
+                    custom_data = CASE WHEN $14::jsonb IS NULL THEN custom_data ELSE custom_data || $14::jsonb END, \
+                    pipeline_id = COALESCE($15, pipeline_id), \
+                    stage_id = COALESCE($16, stage_id), \
+                    expected_close_date = COALESCE($17, expected_close_date), \
+                    lost_reason = COALESCE($18, lost_reason) \
                  WHERE id = $1 AND deleted_at IS NULL \
                  RETURNING {LEAD_COLUMNS}"
             );
+
+            let lost_reason = req
+                .lost_reason
+                .map(|s| s.trim().chars().take(300).collect::<String>())
+                .filter(|s| !s.is_empty());
 
             let row = sqlx::query_as::<_, LeadDto>(&sql)
                 .bind(lead_id)
@@ -450,9 +478,46 @@ pub async fn update_lead(
                 .bind(req.notes)
                 .bind(updated_log)
                 .bind(custom_data_patch)
+                .bind(req.pipeline_id)
+                .bind(req.stage_id)
+                .bind(req.expected_close_date)
+                .bind(lost_reason)
                 .fetch_one(&mut **tx)
                 .await
                 .map_err(map_sqlx_error)?;
+
+            if stage_changed_to.as_deref() == Some("won") {
+                let already: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM crm.fulfillment_orders WHERE lead_id = $1 AND deleted_at IS NULL)",
+                )
+                .bind(row.id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
+
+                if !already {
+                    let ord_hex = Uuid::new_v4().simple().to_string();
+                    let trk_hex = Uuid::new_v4().simple().to_string();
+                    let ord_no = format!("ORD-{}", &ord_hex[..8].to_uppercase());
+                    let trk_no = format!("TRK-{}", &trk_hex[..10].to_uppercase());
+                    sqlx::query(
+                        "INSERT INTO crm.fulfillment_orders \
+                         (tenant_id, lead_id, order_number, customer_name, warehouse_zone, shelf_bin, \
+                          items_count, order_value_aed, status, tracking_code, created_by) \
+                         VALUES ($1, $2, $3, $4, 'Fast-Pick A', 'A-04', 1, $5::float8::numeric(19,2), 'queued', $6, $7)",
+                    )
+                    .bind(tid)
+                    .bind(row.id)
+                    .bind(&ord_no)
+                    .bind(&row.full_name)
+                    .bind(row.estimated_value_aed.max(0.0))
+                    .bind(&trk_no)
+                    .bind(uid)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                }
+            }
 
             let diff = json!({
                 "prev_stage": prev_stage,

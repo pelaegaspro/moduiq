@@ -45,6 +45,7 @@ import {
   createLead,
   getUserView,
   listLeads,
+  listPipelines,
   putUserView,
   restoreLead,
   updateLead,
@@ -53,6 +54,7 @@ import {
 import {
   DEFAULT_STAGE_ORDER,
   DEFAULT_TABLE_COLUMN_ORDER,
+  formatAed,
   normalizeColumnOrder,
   normalizeStageOrder,
   SOURCE_LABELS,
@@ -117,6 +119,9 @@ export default function LeadsPage() {
     "all"
   );
   const [highValueOnly, setHighValueOnly] = React.useState(false);
+  const [hotLeadsOnly, setHotLeadsOnly] = React.useState(false);
+  const [selectedPipelineId, setSelectedPipelineId] = React.useState<string>("all");
+  const [wonBanner, setWonBanner] = React.useState<string | null>(null);
   const [activeViewId, setActiveViewId] = React.useState<string | null>(null);
   const [saveViewOpen, setSaveViewOpen] = React.useState(false);
   const [newViewName, setNewViewName] = React.useState("");
@@ -130,6 +135,11 @@ export default function LeadsPage() {
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("import") === "1") {
+      setImportOpen(true);
+    }
+  }, []);
   const [scanNewOpen, setScanNewOpen] = React.useState(false);
   const [layoutStatus, setLayoutStatus] = React.useState<string | null>(null);
 
@@ -149,6 +159,11 @@ export default function LeadsPage() {
   const leadsQuery = useQuery({
     queryKey: ["leads"],
     queryFn: () => listLeads(),
+  });
+
+  const pipelinesQuery = useQuery({
+    queryKey: ["pipelines"],
+    queryFn: listPipelines,
   });
 
   const archivedLeadsQuery = useQuery({
@@ -256,6 +271,10 @@ export default function LeadsPage() {
       queryClient.setQueryData<LeadDto[]>(["leads"], (old) =>
         old ? old.map((lead) => (lead.id === updated.id ? updated : lead)) : [updated]
       );
+      if (updated.stage === "won") {
+        setWonBanner(`${updated.full_name} moved to Won — queued in Stockroom`);
+        void queryClient.invalidateQueries({ queryKey: ["fulfillment-orders"] });
+      }
     },
   });
 
@@ -340,9 +359,11 @@ export default function LeadsPage() {
     const list = leadsQuery.data ?? [];
     const q = search.trim().toLowerCase();
     return list.filter((l) => {
+      if (selectedPipelineId !== "all" && l.pipeline_id && l.pipeline_id !== selectedPipelineId) return false;
       if (stageFilter !== "all" && l.stage !== stageFilter) return false;
       if (sourceFilter !== "all" && l.source !== sourceFilter) return false;
       if (highValueOnly && (l.estimated_value_aed ?? 0) < 10000) return false;
+      if (hotLeadsOnly && (l.ai_score ?? 0) < 70) return false;
       if (!q) return true;
       return (
         l.full_name.toLowerCase().includes(q) ||
@@ -351,18 +372,51 @@ export default function LeadsPage() {
         (l.email ?? "").toLowerCase().includes(q)
       );
     });
-  }, [leadsQuery.data, search, stageFilter, sourceFilter, highValueOnly]);
+  }, [leadsQuery.data, search, selectedPipelineId, stageFilter, sourceFilter, highValueOnly, hotLeadsOnly]);
+
+  const forecastSummary = React.useMemo(() => {
+    const defaultProb: Record<string, number> = {
+      new: 10,
+      qualified: 25,
+      proposal: 50,
+      negotiation: 75,
+      won: 100,
+      lost: 0,
+    };
+    const activePipe = (pipelinesQuery.data ?? []).find((p) =>
+      selectedPipelineId === "all" ? p.is_default : p.id === selectedPipelineId
+    );
+    const stageProb = new Map<string, number>();
+    for (const s of activePipe?.stages ?? []) {
+      stageProb.set(s.key, s.probability);
+    }
+    let total = 0;
+    let weighted = 0;
+    let won = 0;
+    for (const l of filteredLeads) {
+      const val = l.estimated_value_aed ?? 0;
+      total += val;
+      if (l.stage === "won") won += val;
+      const prob = stageProb.get(l.stage) ?? defaultProb[l.stage] ?? 20;
+      weighted += val * (prob / 100);
+    }
+    const quotaTarget = Math.max(250000, total);
+    const quotaPct = Math.min(100, Math.round((won / quotaTarget) * 100));
+    return { total, weighted, won, quotaTarget, quotaPct };
+  }, [filteredLeads, pipelinesQuery.data, selectedPipelineId]);
 
   const hasActiveFilters =
     stageFilter !== "all" ||
     sourceFilter !== "all" ||
     highValueOnly ||
+    hotLeadsOnly ||
     search.trim().length > 0;
 
   function resetFilters() {
     setStageFilter("all");
     setSourceFilter("all");
     setHighValueOnly(false);
+    setHotLeadsOnly(false);
     setSearch("");
     setActiveViewId(null);
   }
@@ -495,6 +549,23 @@ export default function LeadsPage() {
               <Badge variant="secondary" className="text-[11px] font-normal">
                 {filteredLeads.length}
               </Badge>
+              <Badge variant="outline" className="text-[11px] font-normal tabular-nums">
+                Pipeline: {formatAed(forecastSummary.total)} · Weighted Forecast: {formatAed(forecastSummary.weighted)}
+              </Badge>
+              {(pipelinesQuery.data ?? []).length > 0 && (
+                <select
+                  value={selectedPipelineId}
+                  onChange={(e) => setSelectedPipelineId(e.target.value)}
+                  className="h-6 rounded-md border border-border bg-background px-2 text-[11px]"
+                >
+                  <option value="all">All Pipelines</option>
+                  {(pipelinesQuery.data ?? []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               {layoutStatus && (
                 <span className="text-[11px] text-muted-foreground">
                   · {layoutStatus}
@@ -594,6 +665,20 @@ export default function LeadsPage() {
                 }`}
               >
                 All
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveViewId(null);
+                  setHotLeadsOnly((prev) => !prev);
+                }}
+                className={`inline-flex h-6 items-center rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                  hotLeadsOnly
+                    ? "border-emerald-600 bg-emerald-600 text-white"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Hot Leads (70+)
               </button>
               {savedViews.map((v) => (
                 <span
@@ -787,7 +872,39 @@ export default function LeadsPage() {
         <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive">
           Failed to load leads: {leadsQuery.error.message}
         </div>
-      ) : viewMode === "kanban" ? (
+      ) : (
+        <div className="space-y-3">
+          {/* Quota Attainment & Won-to-Stockroom Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs">
+            <div className="flex items-center gap-3 min-w-[260px] flex-1">
+              <span className="font-semibold whitespace-nowrap">
+                Quota: {forecastSummary.quotaPct}%
+              </span>
+              <div className="h-2 flex-1 max-w-xs overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full bg-emerald-500 transition-all"
+                  style={{ width: `${forecastSummary.quotaPct}%` }}
+                />
+              </div>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {formatAed(forecastSummary.won)} won / {formatAed(forecastSummary.quotaTarget)}
+              </span>
+            </div>
+
+            {wonBanner && (
+              <div className="flex items-center gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-700 dark:text-emerald-300">
+                <span>{wonBanner}</span>
+                <Link href="/stockroom" className="font-semibold underline">
+                  Open Stockroom →
+                </Link>
+                <button type="button" onClick={() => setWonBanner(null)} className="opacity-70 hover:opacity-100">
+                  <X className="size-3" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {viewMode === "kanban" ? (
         <LeadsKanban
           leads={filteredLeads}
           manifest={manifest}
@@ -806,6 +923,8 @@ export default function LeadsPage() {
           onColumnOrderChange={(next) => saveTableViewMutation.mutate(next)}
           onSelectLead={openLead}
         />
+      )}
+        </div>
       )}
 
       {/* Screen 6: Lead Detail Drawer */}

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   ArrowLeft,
   CreditCard,
+  Database,
   KeyRound,
   Link2,
   PhoneCall,
@@ -28,6 +29,7 @@ interface SettingsNavItem {
 const WORKSPACE_GROUP: SettingsNavItem[] = [
   { href: "/settings/team", label: "Team & Roles", icon: Users, permission: "members:read" },
   { href: "/settings/briefing", label: "Voice Briefing", icon: PhoneCall, permission: "leads:read" },
+  { href: "/settings/database", label: "Database & SQL", icon: Database, permission: "tenant:read" },
   { href: "/settings/billing", label: "Billing & Audit", icon: CreditCard, permission: "audit:read" },
 ];
 

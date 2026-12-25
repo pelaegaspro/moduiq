@@ -338,6 +338,14 @@ export function LeadDetailDrawer({
                 Score {lead.ai_score}/100
               </Badge>
             )}
+            <Link
+              href={`/leads/${lead.id}`}
+              onClick={() => onOpenChange(false)}
+              className="ml-auto inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground hover:bg-muted"
+            >
+              <ExternalLink className="size-3" />
+              Open 360° Record
+            </Link>
           </div>
           <SheetTitle className="mt-1 text-base font-semibold tracking-tight">
             {lead.full_name}
