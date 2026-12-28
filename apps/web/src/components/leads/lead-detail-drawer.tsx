@@ -22,6 +22,7 @@ import {
   Send,
   Trash2,
   Upload,
+  Users,
   Webhook,
 } from "lucide-react";
 import { EmiratesIdScanDialog } from "@/components/leads/emirates-id-scan-dialog";
@@ -46,6 +47,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import {
   createDocumentUploadUrl,
+  createLeadActivity,
   createTask,
   deleteDocument,
   deleteLead,
@@ -103,6 +105,28 @@ export function LeadDetailDrawer({
   const [scanOpen, setScanOpen] = React.useState(false);
   const [docBusy, setDocBusy] = React.useState(false);
   const [docError, setDocError] = React.useState<string | null>(null);
+  const [quickActKind, setQuickActKind] = React.useState<"note" | "call" | "email" | "meeting" | "whatsapp" | null>(null);
+  const [quickActBody, setQuickActBody] = React.useState("");
+  const [quickActSaved, setQuickActSaved] = React.useState<string | null>(null);
+
+  const quickActMutation = useMutation({
+    mutationFn: () =>
+      createLeadActivity(lead?.id ?? "", {
+        kind: quickActKind ?? "note",
+        body: quickActBody.trim(),
+      }),
+    onSuccess: () => {
+      const label = quickActKind ?? "activity";
+      setQuickActBody("");
+      setQuickActKind(null);
+      setQuickActSaved(`Logged ${label}`);
+      setTimeout(() => setQuickActSaved(null), 2200);
+      if (lead?.id) {
+        void queryClient.invalidateQueries({ queryKey: ["lead-360", lead.id] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ["leads"] });
+    },
+  });
 
   // Sync notes & custom_data drafts whenever selected lead changes.
   const leadId = lead?.id ?? null;
@@ -353,6 +377,58 @@ export function LeadDetailDrawer({
           <SheetDescription className="text-xs tabular-nums">
             {formatAed(lead.estimated_value_aed)} estimated value
           </SheetDescription>
+
+          {/* Quick-Activity Icon Strip */}
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { kind: "note", label: "Note", icon: FileText },
+                { kind: "call", label: "Call", icon: Phone },
+                { kind: "email", label: "Email", icon: Mail },
+                { kind: "meeting", label: "Meeting", icon: Users },
+                { kind: "whatsapp", label: "WhatsApp", icon: MessageSquare },
+              ] as const
+            ).map(({ kind, label, icon: Icon }) => (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => setQuickActKind((prev) => (prev === kind ? null : kind))}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors",
+                  quickActKind === kind
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                )}
+              >
+                <Icon className="size-3" />
+                {label}
+              </button>
+            ))}
+            {quickActSaved && (
+              <span className="ml-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                ✓ {quickActSaved}
+              </span>
+            )}
+          </div>
+          {quickActKind && (
+            <div className="mt-2 flex gap-1.5">
+              <Input
+                placeholder={`Quick ${quickActKind} summary…`}
+                value={quickActBody}
+                onChange={(e) => setQuickActBody(e.target.value)}
+                className="h-8 flex-1 text-xs"
+                autoFocus
+              />
+              <Button
+                size="sm"
+                className="h-8 px-2.5 text-xs"
+                disabled={!quickActBody.trim() || quickActMutation.isPending}
+                onClick={() => quickActMutation.mutate()}
+              >
+                {quickActMutation.isPending ? <Loader2 className="size-3.5 animate-spin" /> : "Log"}
+              </Button>
+            </div>
+          )}
         </SheetHeader>
 
         {/* Scrollable Body */}

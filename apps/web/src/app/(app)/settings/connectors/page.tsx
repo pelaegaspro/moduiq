@@ -497,17 +497,17 @@ export default function ConnectorsSettingsPage() {
                     <span className="font-medium text-foreground">
                       {conn.display_name}
                     </span>
-                    <Badge
+                    <span
                       className={
                         conn.status === "active"
-                          ? "h-4 bg-emerald-600 px-1.5 text-[10px] text-white"
-                          : "h-4 bg-muted px-1.5 text-[10px] text-muted-foreground"
+                          ? "rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] font-medium capitalize text-emerald-600 dark:text-emerald-400"
+                          : "rounded-md border border-border bg-muted/30 px-2 py-0.5 text-[11px] font-normal capitalize text-muted-foreground"
                       }
                     >
                       {conn.status}
-                    </Badge>
+                    </span>
                     {conn.has_secret && (
-                      <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                      <Badge variant="secondary" className="rounded-md px-2 py-0.5 text-[11px] font-normal">
                         Key saved
                       </Badge>
                     )}

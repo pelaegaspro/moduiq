@@ -124,7 +124,9 @@ export default function DatabaseSettingsPage() {
               <div className="flex items-center justify-between">
                 <span className="font-semibold">Shared Managed DB</span>
                 {currentMode === "shared" && (
-                  <Badge variant="default" className="text-[10px]">Active</Badge>
+                  <span className="rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    Active
+                  </span>
                 )}
               </div>
               <p className="text-[11px] text-muted-foreground">
@@ -147,7 +149,9 @@ export default function DatabaseSettingsPage() {
               <div className="flex items-center justify-between">
                 <span className="font-semibold">Dedicated Private DB (BYOD)</span>
                 {currentMode === "dedicated" && (
-                  <Badge variant="default" className="text-[10px]">Connected</Badge>
+                  <span className="rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    Connected
+                  </span>
                 )}
               </div>
               <p className="text-[11px] text-muted-foreground">

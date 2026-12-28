@@ -176,11 +176,11 @@ function LoginContent() {
   }
 
   return (
-    <div className="relative flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-12 text-foreground">
-      <div className="absolute top-4 right-4 left-4 flex items-center justify-between">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center bg-background px-4 py-10 text-foreground">
+      <div className="absolute top-4 right-4 left-4 flex items-center justify-between sm:right-6 sm:left-6">
         <Link
           href="/dashboard"
-          className={buttonVariants({ variant: "ghost", size: "sm" })}
+          className={`${buttonVariants({ variant: "ghost", size: "sm" })} h-8 rounded-lg text-xs`}
         >
           <ArrowLeft className="size-3.5" />
           App Shell
@@ -188,11 +188,11 @@ function LoginContent() {
         <ThemeToggle />
       </div>
 
-      <div className="w-full max-w-sm space-y-6">
-        <div className="flex flex-col items-center space-y-2 text-center">
-          <BrandMark className="size-8 rounded-lg" />
+      <div className="w-full max-w-sm space-y-5">
+        <div className="flex flex-col items-center space-y-2.5 text-center">
+          <BrandMark className="size-9 rounded-lg" />
           <div className="space-y-1">
-            <h1 className="text-lg font-semibold tracking-tight">
+            <h1 className="text-xl font-semibold tracking-tight">
               Sign in to ModuIQ
             </h1>
             <p className="text-xs text-muted-foreground">
@@ -201,68 +201,69 @@ function LoginContent() {
           </div>
         </div>
 
-        <Card className="border-border/80 shadow-xs">
+        <Card className="overflow-hidden border-border shadow-sm">
           <Tabs
             value={tab}
             onValueChange={(value) => switchTab(value as AuthTab)}
           >
-            <CardHeader className="pb-3">
-              <TabsList className="grid w-full grid-cols-2">
-                <TabsTrigger value="signin" className="text-xs">
+            <CardHeader className="space-y-2.5 border-b border-border/70 px-5 pt-5 pb-3.5">
+              <TabsList className="grid h-9 w-full grid-cols-2 rounded-lg p-1">
+                <TabsTrigger value="signin" className="h-7 rounded-md text-xs">
                   Login
                 </TabsTrigger>
-                <TabsTrigger value="register" className="text-xs">
+                <TabsTrigger value="register" className="h-7 rounded-md text-xs">
                   Sign up · Create Org
                 </TabsTrigger>
               </TabsList>
-              <div className="pt-1 text-center">
+              <div className="text-center">
                 <button
                   type="button"
                   onClick={() => switchTab("verify")}
-                  className="text-[11px] text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+                  className="text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
                 >
                   Have a verification token? Verify email
                 </button>
               </div>
             </CardHeader>
 
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-4 p-5">
               {error && (
                 <div
                   role="alert"
-                  className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-destructive"
+                  className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs leading-relaxed text-destructive"
                 >
                   {error}
                 </div>
               )}
 
               {success && (
-                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
                   {success}
                 </div>
               )}
 
               {devVerifyToken && tab === "register" && (
-                <div className="space-y-2 rounded-md border border-border bg-muted/40 p-3">
+                <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-foreground">
+                    <span className="text-xs font-medium text-foreground">
                       Dev verification token
                     </span>
                     <Badge
                       variant="secondary"
-                      className="h-4 px-1.5 text-[10px] font-normal"
+                      className="h-5 px-1.5 text-[11px] font-normal"
                     >
                       dev only
                     </Badge>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <code className="flex-1 truncate rounded border border-border bg-background px-2 py-1 font-mono text-[11px] text-foreground">
+                    <code className="flex-1 truncate rounded-md border border-border bg-background px-2 py-1 font-mono text-[11px] text-foreground">
                       {devVerifyToken}
                     </code>
                     <Button
                       type="button"
                       variant="outline"
                       size="icon-sm"
+                      className="rounded-lg"
                       onClick={copyDevToken}
                       aria-label="Copy verification token"
                     >
@@ -277,7 +278,7 @@ function LoginContent() {
                     type="button"
                     variant="secondary"
                     size="sm"
-                    className="w-full"
+                    className="h-8 w-full rounded-lg text-xs"
                     onClick={() => switchTab("verify")}
                   >
                     Verify email now →
@@ -288,7 +289,7 @@ function LoginContent() {
               <TabsContent value="signin" className="mt-0 space-y-4">
                 <form onSubmit={handleSignIn} className="space-y-3.5">
                   <div className="space-y-1.5">
-                    <Label htmlFor="signin-email" className="text-xs">
+                    <Label htmlFor="signin-email" className="text-xs font-medium">
                       Work email
                     </Label>
                     <Input
@@ -296,6 +297,7 @@ function LoginContent() {
                       type="email"
                       placeholder="name@company.ae"
                       autoComplete="email"
+                      className="h-9 rounded-lg"
                       value={signinEmail}
                       onChange={(e) => setSigninEmail(e.target.value)}
                       required
@@ -303,12 +305,12 @@ function LoginContent() {
                   </div>
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <Label htmlFor="signin-password" className="text-xs">
+                      <Label htmlFor="signin-password" className="text-xs font-medium">
                         Password
                       </Label>
                       <Link
                         href="/reset-password"
-                        className="text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                        className="text-xs text-muted-foreground transition-colors hover:text-foreground"
                       >
                         Forgot password?
                       </Link>
@@ -318,6 +320,7 @@ function LoginContent() {
                       type="password"
                       placeholder="••••••••••••"
                       autoComplete="current-password"
+                      className="h-9 rounded-lg"
                       value={signinPassword}
                       onChange={(e) => setSigninPassword(e.target.value)}
                       required
@@ -325,7 +328,7 @@ function LoginContent() {
                   </div>
                   <Button
                     type="submit"
-                    className="w-full"
+                    className="h-9 w-full rounded-lg text-xs font-medium"
                     disabled={submitting}
                   >
                     {submitting && (
@@ -339,7 +342,7 @@ function LoginContent() {
               <TabsContent value="register" className="mt-0 space-y-4">
                 <form onSubmit={handleRegister} className="space-y-3.5">
                   <div className="space-y-1.5">
-                    <Label htmlFor="reg-name" className="text-xs">
+                    <Label htmlFor="reg-name" className="text-xs font-medium">
                       Full name
                     </Label>
                     <Input
@@ -347,13 +350,14 @@ function LoginContent() {
                       type="text"
                       placeholder="Amina Al-Mansoor"
                       autoComplete="name"
+                      className="h-9 rounded-lg"
                       value={regName}
                       onChange={(e) => setRegName(e.target.value)}
                       required
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="reg-email" className="text-xs">
+                    <Label htmlFor="reg-email" className="text-xs font-medium">
                       Work email
                     </Label>
                     <Input
@@ -361,13 +365,14 @@ function LoginContent() {
                       type="email"
                       placeholder="name@company.ae"
                       autoComplete="email"
+                      className="h-9 rounded-lg"
                       value={regEmail}
                       onChange={(e) => setRegEmail(e.target.value)}
                       required
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="reg-password" className="text-xs">
+                    <Label htmlFor="reg-password" className="text-xs font-medium">
                       Password
                     </Label>
                     <Input
@@ -376,6 +381,7 @@ function LoginContent() {
                       placeholder="At least 12 characters"
                       autoComplete="new-password"
                       minLength={12}
+                      className="h-9 rounded-lg"
                       value={regPassword}
                       onChange={(e) => setRegPassword(e.target.value)}
                       required
@@ -383,7 +389,7 @@ function LoginContent() {
                   </div>
                   <Button
                     type="submit"
-                    className="w-full"
+                    className="h-9 w-full rounded-lg text-xs font-medium"
                     disabled={submitting}
                   >
                     {submitting && (
@@ -396,7 +402,7 @@ function LoginContent() {
 
               <TabsContent value="verify" className="mt-0 space-y-4">
                 <form onSubmit={handleVerify} className="space-y-3.5">
-                  <div className="flex items-start gap-2.5 rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+                  <div className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
                     <MailCheck className="mt-0.5 size-4 shrink-0 text-foreground" />
                     <p className="leading-relaxed">
                       Enter the verification token issued after registration to
@@ -404,13 +410,14 @@ function LoginContent() {
                     </p>
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="verify-token" className="text-xs">
+                    <Label htmlFor="verify-token" className="text-xs font-medium">
                       Verification token
                     </Label>
                     <Input
                       id="verify-token"
                       type="text"
                       placeholder="Paste verification token"
+                      className="h-9 rounded-lg"
                       value={verifyToken}
                       onChange={(e) => setVerifyToken(e.target.value)}
                       required
@@ -418,7 +425,7 @@ function LoginContent() {
                   </div>
                   <Button
                     type="submit"
-                    className="w-full"
+                    className="h-9 w-full rounded-lg text-xs font-medium"
                     disabled={submitting}
                   >
                     {submitting && (
@@ -430,7 +437,7 @@ function LoginContent() {
               </TabsContent>
             </CardContent>
 
-            <CardFooter className="flex items-center justify-between gap-3 py-3 text-[11px] text-muted-foreground">
+            <CardFooter className="flex items-center justify-between gap-3 border-t border-border bg-muted/20 px-5 py-3 text-xs text-muted-foreground">
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="size-3.5 shrink-0" />
                 Connected to ModuIQ API
@@ -445,7 +452,7 @@ function LoginContent() {
           </Tabs>
         </Card>
 
-        <CardDescription className="text-center text-[11px]">
+        <CardDescription className="text-center text-xs">
           Secure session authentication with automatic token refresh.
         </CardDescription>
       </div>

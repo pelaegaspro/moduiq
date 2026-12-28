@@ -214,36 +214,38 @@ export default function TeamPage() {
     : 0;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold tracking-tight">Team &amp; Roles</h2>
-          <p className="text-xs text-muted-foreground">
-            Manage workspace members, RBAC role assignments, and pending email
-            invitations within your subscription seat limit.
-          </p>
-        </div>
-
-        {team && (
-          <div className="min-w-48 space-y-1.5 rounded-lg border border-border bg-card px-3.5 py-2.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="flex items-center gap-1.5 text-muted-foreground">
-                <Users className="size-3.5" />
-                Seats used
-              </span>
-              <span className="font-mono font-medium tabular-nums text-foreground">
-                {team.seats_used} / {team.seat_limit} seats
-              </span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-primary transition-all"
-                style={{ width: `${seatPct}%` }}
-              />
-            </div>
+    <div className="space-y-5">
+      <section className="rounded-xl border border-border bg-card">
+        <div className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
+          <div className="space-y-1">
+            <h2 className="text-xl font-semibold tracking-tight">Team &amp; Roles</h2>
+            <p className="text-xs text-muted-foreground">
+              Manage workspace members, RBAC role assignments, and pending email
+              invitations within your subscription seat limit.
+            </p>
           </div>
-        )}
-      </div>
+
+          {team && (
+            <div className="min-w-52 space-y-1.5 rounded-lg border border-border bg-background/60 px-3.5 py-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <Users className="size-3.5" />
+                  Seats used
+                </span>
+                <span className="font-mono font-medium tabular-nums text-foreground">
+                  {team.seats_used} / {team.seat_limit}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary transition-all"
+                  style={{ width: `${seatPct}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
 
       {notice && (
         <div

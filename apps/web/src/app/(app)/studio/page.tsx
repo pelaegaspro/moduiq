@@ -9,6 +9,7 @@ import {
   Plus,
   Rocket,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { DynamicWidgetRenderer } from "@/components/dynamic/widget-registry";
@@ -24,6 +25,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  generateScreenWithAi,
   publishManifest,
   fetchScreenBuilder,
   saveScreenDraft,
@@ -31,6 +33,13 @@ import {
   rollbackScreen,
   type ScreenBuilderDto,
 } from "@/lib/api-client";
+
+const AI_PROMPT_EXAMPLES = [
+  "Clinic patient intake with phone, doctor, appointment date, consultation fee AED, and insurance status",
+  "Real estate property viewings with unit number, tower, budget AED, viewing date, and agent",
+  "Fleet maintenance and fuel log with vehicle plate, odometer km, service type, and cost AED",
+  "Catering orders with event date, guest count, menu tier, total price AED, and deposit paid",
+];
 import {
   STUDIO_TEMPLATES,
   type DynamicFieldDef,
@@ -109,6 +118,33 @@ export default function ScreenStudioPage() {
   const [draftUpdatedAt, setDraftUpdatedAt] = React.useState<string | null>(null);
   const [selectedRollbackVersion, setSelectedRollbackVersion] = React.useState("");
   const [draftStatus, setDraftStatus] = React.useState<string | null>(null);
+  const [aiPrompt, setAiPrompt] = React.useState("");
+  const [aiSummary, setAiSummary] = React.useState<{ engine: string; explanation: string } | null>(null);
+  const [aiError, setAiError] = React.useState<string | null>(null);
+
+  const aiGenerateMutation = useMutation({
+    mutationFn: (prompt: string) => generateScreenWithAi(prompt),
+    onSuccess: (res) => {
+      const m = res.manifest;
+      setAiError(null);
+      setAiSummary({ engine: res.engine, explanation: res.explanation });
+      setSlug(m.module_slug);
+      setSlugEdited(true);
+      setDisplayName(m.title);
+      setDescription(m.description ?? "");
+      setIcon(m.icon ?? "layers");
+      setStatuses(m.statuses ?? [{ key: "open", label: "Open" }]);
+      setFields(fieldsFromManifest(m.fields ?? []));
+      const widgetTypes = new Set((m.widgets ?? []).map((w) => w.type));
+      setIncludeKpis(widgetTypes.size === 0 || widgetTypes.has("kpi_card"));
+      setIncludeChart(widgetTypes.size === 0 || widgetTypes.has("chart_bar"));
+      setIncludeBoard(widgetTypes.size === 0 || widgetTypes.has("kanban_board"));
+      setPublishError(null);
+    },
+    onError: (err: Error) => {
+      setAiError(err.message);
+    },
+  });
 
   const builtManifest = React.useMemo<DynamicManifestV2>(() => {
     const safeSlug = toSnakeKey(slug || displayName, "custom_module");
@@ -388,6 +424,75 @@ export default function ScreenStudioPage() {
           ))}
         </div>
       </div>
+
+      <Card className="rounded-xl border-border bg-card">
+        <CardHeader className="pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-sm font-semibold">Screen builder</CardTitle>
+            <span className="text-[11px] text-muted-foreground">Plain English to schema</span>
+          </div>
+          <CardDescription className="text-xs">
+            Describe the fields, stages, amounts, and dates your team tracks. ModuIQ generates the schema, metrics, table, and board ready to preview and publish.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              value={aiPrompt}
+              onChange={(e) => setAiPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && aiPrompt.trim().length >= 4 && !aiGenerateMutation.isPending) {
+                  aiGenerateMutation.mutate(aiPrompt.trim());
+                }
+              }}
+              placeholder="e.g. Build a clinic patient intake screen with phone, doctor, date, and fee in AED"
+              className="h-9 flex-1 rounded-lg text-xs"
+            />
+            <Button
+              size="sm"
+              className="h-9 gap-1.5 rounded-lg text-xs"
+              disabled={aiPrompt.trim().length < 4 || aiGenerateMutation.isPending}
+              onClick={() => aiGenerateMutation.mutate(aiPrompt.trim())}
+            >
+              {aiGenerateMutation.isPending ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" /> Generating…
+                </>
+              ) : (
+                "Generate screen"
+              )}
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {AI_PROMPT_EXAMPLES.map((example) => (
+              <button
+                key={example}
+                type="button"
+                onClick={() => {
+                  setAiPrompt(example);
+                  aiGenerateMutation.mutate(example);
+                }}
+                className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+              >
+                {example.split(" with ")[0]}
+              </button>
+            ))}
+          </div>
+          {aiError && (
+            <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {aiError}
+            </div>
+          )}
+          {aiSummary && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-emerald-600 dark:text-emerald-400">
+              <span>{aiSummary.explanation}</span>
+              <Badge variant="outline" className="rounded-md font-mono text-[11px] font-normal">
+                {aiSummary.engine}
+              </Badge>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="pb-3">

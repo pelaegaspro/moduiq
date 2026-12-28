@@ -1,11 +1,21 @@
+pub mod ad_accounts;
+pub mod ai_onboarding;
+pub mod ai_screen_builder;
 pub mod auth;
 pub mod auth_rate_limit;
+pub mod automation_suite;
 pub mod billing;
 pub mod briefing;
+pub mod companies;
 pub mod connectors;
 pub mod crm_migrate;
 pub mod documents;
 pub mod dynamic_modules;
+pub mod email_campaigns;
+pub mod events;
+pub mod github_connect;
+pub mod gps_ingest;
+pub mod growth;
 pub mod health;
 pub mod invitations;
 pub mod lead_360;
@@ -15,14 +25,17 @@ pub mod mcp;
 pub mod me;
 pub mod oauth;
 pub mod operations;
+pub mod payments;
 pub mod pipelines;
 pub mod quotations;
 pub mod safety;
+pub mod segments;
 pub mod sequences;
 pub mod tasks;
 pub mod team;
 pub mod tenant_db;
 pub mod tenants;
+pub mod tickets;
 pub mod user_views;
 pub mod webhooks;
 
@@ -44,8 +57,36 @@ pub fn build_router(state: AppState) -> Router {
             post(auth::request_password_reset),
         )
         .route("/auth/password-reset/confirm", post(auth::reset_password))
-        // Onboarding (auth_pool / moduiq_auth)
+        // Onboarding (auth_pool / moduiq_auth) + Website Analyzer & Business-Scoped AI Assistant
         .route("/tenants/onboard", post(tenants::onboard_tenant))
+        .route(
+            "/onboarding/analyze-website",
+            post(ai_onboarding::analyze_website),
+        )
+        .route(
+            "/onboarding/github/authorize",
+            get(github_connect::github_authorize),
+        )
+        .route(
+            "/onboarding/github/exchange",
+            post(github_connect::github_exchange),
+        )
+        .route(
+            "/onboarding/github/repos",
+            post(github_connect::list_github_repos),
+        )
+        .route(
+            "/onboarding/analyze-github",
+            post(ai_onboarding::analyze_github),
+        )
+        .route(
+            "/onboarding/analyze-app-api",
+            post(ai_onboarding::analyze_app_api),
+        )
+        .route(
+            "/onboarding/ai-chat",
+            post(ai_onboarding::ai_onboarding_chat),
+        )
         // Invitations (create/list/revoke on runtime_pool via with_tenant_tx; accept on auth_pool)
         .route(
             "/invitations",
@@ -87,13 +128,127 @@ pub fn build_router(state: AppState) -> Router {
         .route("/sequences/{id}/enroll", post(sequences::enroll_lead))
         .route("/enrollments/{id}", patch(sequences::update_enrollment))
         .route("/enrollments/{id}/advance", post(sequences::advance_enrollment))
-        // Stockroom Fulfillment & Fleet Dispatch
+        // Stockroom Fulfillment & Fleet Dispatch + Live GPS Telemetry
         .route(
             "/operations/orders",
             get(operations::list_orders).post(operations::create_order),
         )
         .route("/operations/orders/{id}", patch(operations::update_order))
+        .route(
+            "/operations/orders/{id}/pings",
+            get(operations::list_order_pings),
+        )
+        .route(
+            "/operations/orders/{id}/telemetry",
+            post(operations::ingest_telemetry),
+        )
+        .route(
+            "/operations/orders/{id}/simulate-step",
+            post(operations::simulate_step),
+        )
         .route("/operations/seed", post(operations::seed_sample_operations))
+        .route("/track/{token}", get(operations::get_public_tracking))
+        // External GPS Hardware & Provider Webhook Connectors (Traccar, Samsara, Geotab, Wialon, Driver PWA)
+        .route(
+            "/gps/devices",
+            get(gps_ingest::list_devices).post(gps_ingest::register_device),
+        )
+        .route(
+            "/gps/devices/{id}",
+            patch(gps_ingest::update_device).delete(gps_ingest::delete_device),
+        )
+        .route(
+            "/webhooks/gps/traccar",
+            get(gps_ingest::ingest_traccar_osmand_get).post(gps_ingest::ingest_traccar_post),
+        )
+        .route(
+            "/webhooks/gps/{provider}",
+            post(gps_ingest::ingest_provider_webhook),
+        )
+        // B2B Companies & Developer Platform Monitoring
+        .route(
+            "/companies",
+            get(companies::list_companies).post(companies::create_company),
+        )
+        .route("/companies/{id}", patch(companies::update_company))
+        .route("/developer/events", get(events::list_domain_events))
+        .route("/developer/usage", get(events::get_developer_usage))
+        // Customer Support Tickets & Dynamic CRM Segments
+        .route(
+            "/tickets",
+            get(tickets::list_tickets).post(tickets::create_ticket),
+        )
+        .route("/tickets/{id}", patch(tickets::update_ticket))
+        .route(
+            "/segments",
+            get(segments::list_segments).post(segments::create_segment),
+        )
+        .route("/segments/{id}", delete(segments::delete_segment))
+        // Paid Ads Attribution, 1-Click OAuth Ad Accounts & SEO Suite
+        .route("/ads/accounts", get(ad_accounts::list_ad_accounts))
+        .route(
+            "/ads/accounts/{provider}/connect",
+            post(ad_accounts::connect_ad_account),
+        )
+        .route(
+            "/ads/accounts/{provider}/disconnect",
+            post(ad_accounts::disconnect_ad_account),
+        )
+        .route(
+            "/ads/campaigns",
+            get(growth::list_campaigns).post(growth::create_campaign),
+        )
+        .route(
+            "/ads/campaigns/{id}",
+            patch(growth::update_campaign).delete(growth::delete_campaign),
+        )
+        .route(
+            "/seo/pages",
+            get(growth::list_seo_pages).post(growth::create_seo_page),
+        )
+        .route(
+            "/seo/pages/{id}",
+            patch(growth::update_seo_page).delete(growth::delete_seo_page),
+        )
+        // Marketing Email Campaigns (Segment-Targeted)
+        .route(
+            "/marketing/emails",
+            get(email_campaigns::list_email_campaigns).post(email_campaigns::create_email_campaign),
+        )
+        .route("/marketing/emails/{id}/send", post(email_campaigns::send_email_campaign))
+        .route("/marketing/emails/{id}", delete(email_campaigns::delete_email_campaign))
+        // Templates/Snippets, Meeting Scheduler Links & Workflows Outbox Runner
+        .route(
+            "/templates",
+            get(automation_suite::list_templates).post(automation_suite::create_template),
+        )
+        .route("/templates/{id}", delete(automation_suite::delete_template))
+        .route(
+            "/meetings",
+            get(automation_suite::list_meeting_links).post(automation_suite::create_meeting_link),
+        )
+        .route("/meetings/{id}", delete(automation_suite::delete_meeting_link))
+        .route(
+            "/workflows",
+            get(automation_suite::list_workflows).post(automation_suite::create_workflow),
+        )
+        .route(
+            "/workflows/{id}",
+            patch(automation_suite::toggle_workflow).delete(automation_suite::delete_workflow),
+        )
+        .route("/workflows/run-pending", post(automation_suite::run_pending_outbox))
+        // Payments Revenue Hub (1-Click Redirect Connect, Live OAuth Sync & Payment Links)
+        .route("/payments/gateways", get(payments::list_gateways))
+        .route("/payments/gateways/{provider}/connect", post(payments::connect_gateway))
+        .route("/payments/gateways/{provider}/callback", post(payments::gateway_callback))
+        .route("/payments/gateways/{provider}/sync", post(payments::sync_gateway))
+        .route("/payments/gateways/{provider}/disconnect", post(payments::disconnect_gateway))
+        .route("/payments/transactions", get(payments::list_transactions))
+        .route(
+            "/payments/links",
+            get(payments::list_payment_links).post(payments::create_payment_link),
+        )
+        .route("/payments/links/{id}/mark-paid", post(payments::mark_payment_link_paid))
         // CRM Tasks & Follow-ups (runtime_pool via with_tenant_tx)
         .route("/tasks", get(tasks::list_tasks).post(tasks::create_task))
         .route(
@@ -116,6 +271,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/modules/active/manifests",
             get(dynamic_modules::list_active_manifests),
+        )
+        .route(
+            "/modules/ai-generate",
+            post(ai_screen_builder::generate_screen_with_ai),
         )
         .route(
             "/modules/manifests",

@@ -6,10 +6,12 @@ import {
   Archive,
   CheckCircle2,
   Download,
+  FileText,
   FileUp,
   Loader2,
   Plus,
   Printer,
+  Search,
   Send,
   Settings2,
   Trash2,
@@ -31,6 +33,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
 import {
@@ -66,6 +69,10 @@ export default function QuotesPage() {
   const [printQuote, setPrintQuote] = React.useState<QuotationDto | null>(null);
   const [payQuote, setPayQuote] = React.useState<QuotationDto | null>(null);
   const [payRef, setPayRef] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState<"all" | QuotationDto["status"]>("all");
+  const [currencyFilter, setCurrencyFilter] = React.useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [selectedQuoteId, setSelectedQuoteId] = React.useState<string | null>(null);
   const inlineSheetRef = React.useRef<HTMLInputElement | null>(null);
 
   const [customerName, setCustomerName] = React.useState("");
@@ -316,56 +323,115 @@ export default function QuotesPage() {
   const totalOpen = quotes
     .filter((q) => (q.status === "draft" || q.status === "sent") && q.currency === "AED")
     .reduce((s, q) => s + q.total_amount, 0);
+  const paidCount = quotes.filter((q) => q.status === "paid").length;
+  const conversionRate =
+    quotes.length > 0 ? ((paidCount / quotes.length) * 100).toFixed(1) : "0.0";
+
+  const filteredQuotes = React.useMemo(() => {
+    const qLower = searchQuery.trim().toLowerCase();
+    return quotes.filter((q) => {
+      if (statusFilter !== "all" && q.status !== statusFilter) return false;
+      if (currencyFilter !== "ALL" && q.currency !== currencyFilter) return false;
+      if (
+        qLower &&
+        !q.quote_number.toLowerCase().includes(qLower) &&
+        !q.customer_name.toLowerCase().includes(qLower) &&
+        !(q.payment_reference ?? "").toLowerCase().includes(qLower)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [quotes, statusFilter, currencyFilter, searchQuery]);
+
+  const selectedQuote = React.useMemo(() => {
+    if (!selectedQuoteId) return filteredQuotes[0] ?? null;
+    return filteredQuotes.find((q) => q.id === selectedQuoteId) ?? filteredQuotes[0] ?? null;
+  }, [filteredQuotes, selectedQuoteId]);
+
+  function initials(name: string): string {
+    const parts = name.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return "?";
+    if (parts.length === 1) return (parts[0] ?? "").slice(0, 2).toUpperCase();
+    return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
+  }
 
   function statusBadge(status: QuotationDto["status"]) {
     if (status === "paid") {
       return (
-        <Badge className="bg-emerald-600 text-[10px] font-medium text-white hover:bg-emerald-600">
+        <span className="inline-flex items-center rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
           Paid
-        </Badge>
+        </span>
       );
     }
     if (status === "sent") {
       return (
-        <Badge variant="secondary" className="text-[10px] font-normal">
+        <span className="inline-flex items-center rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs font-medium text-sky-600 dark:text-sky-400">
           Sent
-        </Badge>
+        </span>
       );
     }
     if (status === "cancelled") {
       return (
-        <Badge variant="outline" className="text-[10px] font-normal text-muted-foreground">
+        <span className="inline-flex items-center rounded-md border border-border bg-muted/30 px-2 py-0.5 text-xs font-normal text-muted-foreground">
           Cancelled
-        </Badge>
+        </span>
       );
     }
     return (
-      <Badge variant="outline" className="text-[10px] font-normal">
+      <span className="inline-flex items-center rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground">
         Draft
-      </Badge>
+      </span>
     );
   }
 
+  const STATUS_TABS: Array<{ key: "all" | QuotationDto["status"]; label: string }> = [
+    { key: "all", label: "All" },
+    { key: "draft", label: "Draft" },
+    { key: "sent", label: "Sent" },
+    { key: "paid", label: "Paid" },
+    { key: "cancelled", label: "Cancelled" },
+  ];
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold tracking-tight">Quotations</h2>
-          <p className="text-xs text-muted-foreground">
-            Create VAT/GST-ready quotes, print PDFs, and track payment proofs.
-          </p>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2">
+        <div className="flex flex-wrap items-center gap-4">
+          <Tabs
+            value={statusFilter}
+            onValueChange={(v) => setStatusFilter(v as "all" | QuotationDto["status"])}
+          >
+            <TabsList variant="line">
+              {STATUS_TABS.map((t) => (
+                <TabsTrigger key={t.key} value={t.key} className="text-xs">
+                  {t.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+          <div className="hidden items-center gap-3 text-xs text-muted-foreground tabular-nums lg:flex">
+            <span>{quotes.length} quotes</span>
+            <span>Open {money("AED", totalOpen)}</span>
+            <span>Paid {money("AED", totalPaid)}</span>
+            {quotes.length > 0 && <span>{conversionRate}% paid</span>}
+          </div>
         </div>
         {canWrite && (
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="outline"
+              className="h-8 gap-1.5 rounded-lg text-xs"
               onClick={() => setTemplateOpen(true)}
             >
               <Settings2 className="size-3.5" />
               Template
             </Button>
-            <Button size="sm" onClick={openNewQuoteDialog}>
+            <Button
+              size="sm"
+              className="h-8 gap-1.5 rounded-lg text-xs"
+              onClick={openNewQuoteDialog}
+            >
               <Plus className="size-3.5" />
               New quote
             </Button>
@@ -378,127 +444,270 @@ export default function QuotesPage() {
           role={notice.tone === "error" ? "alert" : "status"}
           className={
             notice.tone === "error"
-              ? "rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-              : "rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"
+              ? "rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+              : "rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300"
           }
         >
           {notice.text}
         </div>
       )}
 
-      {/* Summary strip */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-lg border border-border bg-card px-4 py-3">
-          <p className="text-[11px] text-muted-foreground">Total Quotes</p>
-          <p className="mt-1 text-lg font-semibold tabular-nums">{quotes.length}</p>
+      {/* Filter Toolbar */}
+      <section className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search quote number or customer…"
+              className="h-9 w-64 rounded-lg pl-8 text-xs"
+            />
+          </div>
+          <select
+            aria-label="Currency filter"
+            value={currencyFilter}
+            onChange={(e) => setCurrencyFilter(e.target.value)}
+            className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
+          >
+            <option value="ALL">All currencies</option>
+            <option value="AED">AED</option>
+            <option value="INR">INR</option>
+            <option value="USD">USD</option>
+            <option value="SAR">SAR</option>
+          </select>
         </div>
-        <div className="rounded-lg border border-border bg-card px-4 py-3">
-          <p className="text-[11px] text-muted-foreground">Awaiting Payment (AED)</p>
-          <p className="mt-1 text-lg font-semibold tabular-nums">{money("AED", totalOpen)}</p>
-        </div>
-        <div className="rounded-lg border border-border bg-card px-4 py-3">
-          <p className="text-[11px] text-muted-foreground">Paid (AED)</p>
-          <p className="mt-1 text-lg font-semibold tabular-nums">{money("AED", totalPaid)}</p>
-        </div>
-      </div>
+      </section>
 
-      {/* Quotes table */}
+      {/* Production Data Table */}
       {quotesQuery.isLoading ? (
-        <div className="flex items-center justify-center rounded-lg border border-border py-14 text-sm text-muted-foreground">
+        <div className="flex items-center justify-center rounded-xl border border-border bg-card py-14 text-xs text-muted-foreground">
           <Loader2 className="mr-2 size-4 animate-spin" />
           Loading quotations…
         </div>
       ) : quotes.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border py-14 text-center text-xs text-muted-foreground">
-          No quotations yet. Create your first VAT or GST quote to share as PDF.
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border bg-card py-14 text-center">
+          <div className="flex size-10 items-center justify-center rounded-xl border border-border bg-muted/50">
+            <FileText className="size-5 text-muted-foreground" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-medium">No quotations yet</p>
+            <p className="max-w-sm text-xs text-muted-foreground">
+              Create your first VAT or GST quote to share as PDF and track payment status.
+            </p>
+          </div>
+          {canWrite && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-1 h-8 gap-1.5 rounded-lg text-xs"
+              onClick={openNewQuoteDialog}
+            >
+              <Plus className="size-3.5" />
+              Create first quote
+            </Button>
+          )}
+        </div>
+      ) : filteredQuotes.length === 0 ? (
+        <div className="rounded-xl border border-border bg-card py-12 text-center text-xs text-muted-foreground">
+          No quotes match your current filters.
         </div>
       ) : (
-        <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-          {quotes.map((q) => (
-            <div
-              key={q.id}
-              className="flex flex-col justify-between gap-3 px-4 py-3.5 sm:flex-row sm:items-center"
-            >
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs font-medium text-foreground">
-                    {q.quote_number}
-                  </span>
-                  {statusBadge(q.status)}
-                  <span className="text-[11px] text-muted-foreground">
-                    {q.tax_label}
-                  </span>
-                </div>
-                <p className="truncate text-xs text-foreground/90">
-                  {q.customer_name}
-                  {q.payment_reference && (
-                    <span className="ml-2 font-mono text-[11px] text-muted-foreground">
-                      Ref: {q.payment_reference}
-                    </span>
-                  )}
-                </p>
-              </div>
+        <section className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-b border-border bg-muted/30 text-[11px] font-medium text-muted-foreground">
+                  <th className="px-4 py-3">Quote #</th>
+                  <th className="px-4 py-3">Customer</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Tax preset</th>
+                  <th className="px-4 py-3">Valid until</th>
+                  <th className="px-4 py-3 text-right">Total</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/70">
+                {filteredQuotes.map((q) => {
+                  const isSelected = selectedQuote?.id === q.id;
+                  return (
+                    <tr
+                      key={q.id}
+                      onClick={() => setSelectedQuoteId(q.id)}
+                      className={
+                        isSelected
+                          ? "cursor-pointer bg-muted/40 transition-colors"
+                          : "cursor-pointer transition-colors hover:bg-muted/25"
+                      }
+                    >
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-medium text-foreground tabular-nums">
+                        {q.quote_number}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted/60 text-[11px] font-semibold text-foreground">
+                            {initials(q.customer_name)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-medium text-foreground">
+                              {q.customer_name}
+                            </p>
+                            {q.payment_reference && (
+                              <p className="truncate font-mono text-[11px] text-muted-foreground">
+                                Ref: {q.payment_reference}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">{statusBadge(q.status)}</td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground">
+                        {q.tax_label}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground tabular-nums">
+                        {q.valid_until ? q.valid_until.slice(0, 10) : "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold text-foreground tabular-nums">
+                        {money(q.currency, q.total_amount)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <div
+                          className="inline-flex items-center gap-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            title="Export CSV"
+                            aria-label={`Export ${q.quote_number} CSV`}
+                            className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
+                            onClick={() => downloadQuoteCsv(q)}
+                          >
+                            <Download className="size-3.5" />
+                          </Button>
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            title="View / Print PDF"
+                            aria-label={`Print ${q.quote_number} PDF`}
+                            className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
+                            onClick={() => setPrintQuote(q)}
+                          >
+                            <Printer className="size-3.5" />
+                          </Button>
+                          {canWrite && q.status === "draft" && (
+                            <Button
+                              size="icon-xs"
+                              variant="ghost"
+                              title="Mark sent"
+                              aria-label={`Mark ${q.quote_number} sent`}
+                              disabled={updateMutation.isPending}
+                              className="size-7 rounded-lg text-muted-foreground hover:text-sky-500"
+                              onClick={() =>
+                                updateMutation.mutate({ id: q.id, status: "sent" })
+                              }
+                            >
+                              <Send className="size-3.5" />
+                            </Button>
+                          )}
+                          {canWrite && (q.status === "draft" || q.status === "sent") && (
+                            <Button
+                              size="icon-xs"
+                              variant="ghost"
+                              title="Mark paid"
+                              aria-label={`Mark ${q.quote_number} paid`}
+                              className="size-7 rounded-lg text-muted-foreground hover:text-emerald-500"
+                              onClick={() => {
+                                setPayQuote(q);
+                                setPayRef("");
+                              }}
+                            >
+                              <CheckCircle2 className="size-3.5" />
+                            </Button>
+                          )}
+                          {canDelete && (
+                            <Button
+                              size="icon-xs"
+                              variant="ghost"
+                              title="Archive quote"
+                              aria-label={`Archive ${q.quote_number}`}
+                              className="size-7 rounded-lg text-muted-foreground hover:text-destructive"
+                              onClick={() => archiveMutation.mutate(q.id)}
+                            >
+                              <Archive className="size-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="mr-2 font-mono text-xs font-semibold tabular-nums text-foreground">
-                  {money(q.currency, q.total_amount)}
-                </span>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => downloadQuoteCsv(q)}
-                >
-                  <Download className="size-3" />
-                  CSV
-                </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => setPrintQuote(q)}
-                >
-                  <Printer className="size-3" />
-                  PDF
-                </Button>
-                {canWrite && q.status === "draft" && (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={updateMutation.isPending}
-                    onClick={() =>
-                      updateMutation.mutate({ id: q.id, status: "sent" })
-                    }
-                  >
-                    <Send className="size-3" />
-                    Mark sent
-                  </Button>
-                )}
-                {canWrite && (q.status === "draft" || q.status === "sent") && (
-                  <Button
-                    size="xs"
-                    onClick={() => {
-                      setPayQuote(q);
-                      setPayRef("");
-                    }}
-                  >
-                    <CheckCircle2 className="size-3" />
-                    Mark paid
-                  </Button>
-                )}
-                {canDelete && (
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={`Archive ${q.quote_number}`}
-                    className="text-muted-foreground hover:text-destructive"
-                    onClick={() => archiveMutation.mutate(q.id)}
-                  >
-                    <Archive className="size-3.5" />
-                  </Button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+          <div className="flex items-center justify-between border-t border-border/70 bg-muted/20 px-4 py-2.5 text-[11px] text-muted-foreground tabular-nums">
+            <span>
+              Showing {filteredQuotes.length} of {quotes.length}{" "}
+              {quotes.length === 1 ? "quote" : "quotes"}
+            </span>
+            {currencyFilter !== "ALL" && <span>Filtered by {currencyFilter}</span>}
+          </div>
+        </section>
+      )}
+
+      {/* Selected Quote Quick-Action Strip */}
+      {selectedQuote && (
+        <section className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-card px-5 py-3.5 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
+              {selectedQuote.quote_number}
+            </span>
+            <span className="h-3.5 w-px bg-border" />
+            <span className="truncate text-xs font-medium text-foreground">
+              {selectedQuote.customer_name}
+            </span>
+            {statusBadge(selectedQuote.status)}
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {selectedQuote.line_items.length}{" "}
+              {selectedQuote.line_items.length === 1 ? "item" : "items"} ·{" "}
+              {money(selectedQuote.currency, selectedQuote.total_amount)}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 rounded-lg text-xs"
+              onClick={() => downloadQuoteCsv(selectedQuote)}
+            >
+              <Download className="size-3.5" />
+              Export CSV
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 rounded-lg text-xs"
+              onClick={() => setPrintQuote(selectedQuote)}
+            >
+              <Printer className="size-3.5" />
+              Print PDF
+            </Button>
+            {canWrite && (selectedQuote.status === "draft" || selectedQuote.status === "sent") && (
+              <Button
+                size="sm"
+                className="h-8 gap-1.5 rounded-lg text-xs"
+                onClick={() => {
+                  setPayQuote(selectedQuote);
+                  setPayRef("");
+                }}
+              >
+                <CheckCircle2 className="size-3.5" />
+                Record payment
+              </Button>
+            )}
+          </div>
+        </section>
       )}
 
       {/* New Quotation Dialog */}

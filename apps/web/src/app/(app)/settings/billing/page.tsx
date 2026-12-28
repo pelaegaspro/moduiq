@@ -75,38 +75,48 @@ export default function BillingPage() {
   const pendingItems = (pendingQuery.data ?? []).filter((p) => p.status === "pending");
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <h2 className="text-xl font-semibold tracking-tight">
-              Billing, Quotas &amp; Audit Logs
-            </h2>
-            {billing && (
-              <Badge variant="outline" className="text-[11px] font-normal capitalize">
-                {billing.plan_code} · {billing.status}
-              </Badge>
-            )}
+    <div className="space-y-5">
+      <section className="rounded-xl border border-border bg-card">
+        <div className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xl font-semibold tracking-tight">Billing &amp; Audit</h2>
+              {billing && (
+                <span className="inline-flex items-center rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs font-medium capitalize text-foreground">
+                  {billing.plan_code} · {billing.status}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Track plan usage, storage limits, pending approvals, and activity history.
+            </p>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Track your plan usage, storage limits, pending approvals, and activity history.
-          </p>
+          {billing && (
+            <div className="text-right">
+              <p className="text-[11px] font-medium text-muted-foreground">Monthly plan</p>
+              <p className="text-lg font-semibold tabular-nums">
+                {billing.monthly_price_amount > 0
+                  ? `${formatAed(billing.monthly_price_amount)}/mo`
+                  : "AED 0/mo"}
+              </p>
+            </div>
+          )}
         </div>
-      </div>
+      </section>
 
       {/* Plan summary + Quota bars */}
       {billingQuery.isLoading ? (
-        <div className="flex items-center justify-center rounded-lg border border-border py-12 text-sm text-muted-foreground">
+        <div className="flex items-center justify-center rounded-xl border border-border bg-card py-12 text-xs text-muted-foreground">
           <Loader2 className="mr-2 size-4 animate-spin" />
           Loading plan quotas…
         </div>
       ) : billingQuery.isError ? (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive">
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive">
           Failed to load billing: {billingQuery.error.message}
         </div>
       ) : billing ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
-          <Card>
+          <Card className="rounded-xl border-border">
             <CardHeader className="pb-2">
               <CardDescription className="flex items-center gap-1.5 text-xs">
                 <CreditCard className="size-3.5" />
@@ -141,7 +151,7 @@ export default function BillingPage() {
             used={billing.workflow_executions.used}
             limit={billing.workflow_executions.limit}
           />
-          <Card>
+          <Card className="rounded-xl border-border">
             <CardHeader className="pb-2">
               <CardDescription className="flex items-center gap-1.5 text-xs">
                 <HardDrive className="size-3.5" />
@@ -161,7 +171,7 @@ export default function BillingPage() {
                   style={{ width: `${pctOf(billing.storage.used, billing.storage.limit)}%` }}
                 />
               </div>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground tabular-nums">
                 {pctOf(billing.storage.used, billing.storage.limit)}% used
               </p>
             </CardContent>
@@ -174,33 +184,33 @@ export default function BillingPage() {
         <section className="space-y-2.5">
           <div className="flex items-center gap-2">
             <ShieldAlert className="size-4 text-muted-foreground" />
-            <h3 className="text-sm font-medium">AI &amp; MCP Approval Queue</h3>
-            <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
+            <h3 className="text-sm font-medium">AI &amp; MCP approval queue</h3>
+            <Badge variant="secondary" className="h-5 px-2 text-[11px] font-medium tabular-nums">
               {pendingItems.length} pending
             </Badge>
           </div>
           {pendingQuery.isLoading ? (
-            <div className="flex items-center justify-center rounded-lg border border-border py-8 text-xs text-muted-foreground">
+            <div className="flex items-center justify-center rounded-xl border border-border bg-card py-8 text-xs text-muted-foreground">
               <Loader2 className="mr-2 size-3.5 animate-spin" />
               Checking approval queue…
             </div>
           ) : pendingItems.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
+            <div className="rounded-xl border border-dashed border-border bg-card/50 px-4 py-6 text-center text-xs text-muted-foreground">
               No pending AI or MCP approvals. Destructive and bulk actions pause here for owner/admin review.
             </div>
           ) : (
-            <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+            <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-card">
               {pendingItems.map((item) => (
                 <div
                   key={item.id}
                   className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
                 >
                   <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline" className="font-mono text-[10px] font-normal">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline" className="font-mono text-[11px] font-normal">
                         {item.action_type}
                       </Badge>
-                      <Badge variant="secondary" className="text-[10px] font-normal">
+                      <Badge variant="secondary" className="text-[11px] font-normal">
                         {item.actor_type}
                       </Badge>
                       <span className="text-[11px] text-muted-foreground">
@@ -216,6 +226,7 @@ export default function BillingPage() {
                     <Button
                       size="sm"
                       variant="outline"
+                      className="h-8 rounded-lg text-xs"
                       disabled={resolveMutation.isPending}
                       onClick={() =>
                         resolveMutation.mutate({ id: item.id, decision: "rejected" })
@@ -226,6 +237,7 @@ export default function BillingPage() {
                     </Button>
                     <Button
                       size="sm"
+                      className="h-8 rounded-lg text-xs"
                       disabled={resolveMutation.isPending}
                       onClick={() =>
                         resolveMutation.mutate({ id: item.id, decision: "approved" })
@@ -246,34 +258,34 @@ export default function BillingPage() {
       <section className="space-y-2.5">
         <div className="flex items-center gap-2">
           <ShieldCheck className="size-4 text-muted-foreground" />
-          <h3 className="text-sm font-medium">Audit Trail</h3>
+          <h3 className="text-sm font-medium">Audit trail</h3>
           {auditQuery.data && (
-            <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
+            <Badge variant="secondary" className="h-5 px-2 text-[11px] font-medium tabular-nums">
               {auditQuery.data.length} events
             </Badge>
           )}
         </div>
 
         {auditQuery.isLoading ? (
-          <div className="flex items-center justify-center rounded-lg border border-border py-10 text-xs text-muted-foreground">
+          <div className="flex items-center justify-center rounded-xl border border-border bg-card py-10 text-xs text-muted-foreground">
             <Loader2 className="mr-2 size-3.5 animate-spin" />
             Loading audit logs…
           </div>
         ) : auditQuery.isError ? (
-          <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive">
+          <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive">
             {auditQuery.error.message}
           </div>
         ) : (
-          <div className="overflow-hidden rounded-lg border border-border bg-card">
+          <div className="overflow-hidden rounded-xl border border-border bg-card">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
-                <thead className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
+                <thead className="border-b border-border bg-muted/30 text-[11px] text-muted-foreground">
                   <tr>
-                    <th className="px-3 py-2.5 font-medium">Time</th>
-                    <th className="px-3 py-2.5 font-medium">Actor</th>
-                    <th className="px-3 py-2.5 font-medium">Action</th>
-                    <th className="px-3 py-2.5 font-medium">Resource</th>
-                    <th className="px-3 py-2.5 font-medium">Reason / Details</th>
+                    <th className="px-4 py-3 font-medium">Time</th>
+                    <th className="px-4 py-3 font-medium">Actor</th>
+                    <th className="px-4 py-3 font-medium">Action</th>
+                    <th className="px-4 py-3 font-medium">Resource</th>
+                    <th className="px-4 py-3 font-medium">Reason / Details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
@@ -289,26 +301,26 @@ export default function BillingPage() {
                   ) : (
                     auditQuery.data?.map((row) => (
                       <tr key={row.id} className="hover:bg-muted/25">
-                        <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-muted-foreground">
+                        <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[11px] text-muted-foreground tabular-nums">
                           {new Date(row.created_at).toLocaleString()}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2">
-                          <Badge variant="secondary" className="text-[10px] font-normal">
+                        <td className="whitespace-nowrap px-4 py-2.5">
+                          <Badge variant="secondary" className="text-[11px] font-normal">
                             {row.actor_type}
                           </Badge>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2">
+                        <td className="whitespace-nowrap px-4 py-2.5">
                           <Badge
                             variant="outline"
-                            className="font-mono text-[10px] font-normal"
+                            className="font-mono text-[11px] font-normal"
                           >
                             {row.action}
                           </Badge>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-muted-foreground">
                           {row.resource_type}
                         </td>
-                        <td className="max-w-xs truncate px-3 py-2 font-mono text-[10px] text-muted-foreground">
+                        <td className="max-w-xs truncate px-4 py-2.5 font-mono text-[11px] text-muted-foreground">
                           {row.reason ? `${row.reason} · ` : ""}
                           {JSON.stringify(row.diff_json)}
                         </td>

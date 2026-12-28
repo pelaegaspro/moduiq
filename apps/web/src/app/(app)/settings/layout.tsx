@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Activity,
   ArrowLeft,
   CreditCard,
   Database,
@@ -38,6 +39,7 @@ const INTEGRATIONS_GROUP: SettingsNavItem[] = [
   { href: "/settings/mcp/tokens", label: "Access Tokens", icon: KeyRound, permission: "mcp:manage" },
   { href: "/settings/mcp/tools", label: "Permissions", icon: Wrench, permission: "mcp:manage" },
   { href: "/settings/connectors", label: "Connected Apps", icon: Link2, permission: "connectors:manage" },
+  { href: "/settings/monitoring", label: "Monitoring & Events", icon: Activity, permission: "audit:read" },
 ];
 
 /**

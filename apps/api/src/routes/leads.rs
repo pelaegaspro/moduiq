@@ -517,6 +517,21 @@ pub async fn update_lead(
                     .await
                     .map_err(map_sqlx_error)?;
                 }
+
+                sqlx::query(
+                    "INSERT INTO crm.domain_events (tenant_id, event_type, aggregate_type, aggregate_id, payload) \
+                     VALUES ($1, 'deal.won', 'lead', $2, $3)",
+                )
+                .bind(tid)
+                .bind(row.id)
+                .bind(json!({
+                    "full_name": row.full_name,
+                    "estimated_value_aed": row.estimated_value_aed,
+                    "prev_stage": prev_stage
+                }))
+                .execute(&mut **tx)
+                .await
+                .map_err(map_sqlx_error)?;
             }
 
             let diff = json!({

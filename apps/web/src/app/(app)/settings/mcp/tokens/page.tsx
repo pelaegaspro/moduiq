@@ -231,22 +231,19 @@ export default function McpTokensPage() {
                       {tok.token_prefix}••••
                     </td>
                     <td className="px-4 py-3">
-                      <Badge variant="secondary" className="text-[10px] font-normal">
+                      <Badge variant="secondary" className="rounded-md text-[11px] font-normal">
                         {summarizeAccess(tok.scopes)}
                       </Badge>
                     </td>
                     <td className="px-4 py-3">
                       {tok.revoked_at ? (
-                        <Badge
-                          variant="outline"
-                          className="h-5 border-border bg-muted px-2 text-[10px] font-normal text-muted-foreground"
-                        >
+                        <span className="inline-flex items-center rounded-md border border-border bg-muted/30 px-2 py-0.5 text-[11px] font-normal text-muted-foreground">
                           Revoked
-                        </Badge>
+                        </span>
                       ) : (
-                        <Badge className="h-5 bg-emerald-600 px-2 text-[10px] font-normal text-white">
+                        <span className="inline-flex items-center rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
                           Active
-                        </Badge>
+                        </span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-[11px] text-muted-foreground">

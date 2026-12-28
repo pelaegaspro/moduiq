@@ -217,23 +217,23 @@ export default function DashboardPage() {
               {manifest.sector_label}
             </Badge>
             {me && (
-              <Badge variant="secondary" className="text-[11px] font-normal capitalize">
-                {me.role.name}
-              </Badge>
+              <span className="text-xs text-muted-foreground">
+                · {me.role.name}
+              </span>
             )}
             {saveNote && (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 · {saveNote}
               </span>
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            Drag any KPI card or widget handle to reorder. Layout preferences save per user automatically.
+            Drag any KPI card or widget handle to reorder. Layout saves automatically.
           </p>
           {manifest.compliance_tags.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-1">
               {manifest.compliance_tags.map((tag) => (
-                <Badge key={tag} variant="secondary" className="h-5 px-2 text-[10px] font-normal">
+                <Badge key={tag} variant="secondary" className="h-5 px-2 text-[11px] font-normal">
                   {tag}
                 </Badge>
               ))}
@@ -249,7 +249,7 @@ export default function DashboardPage() {
         </Link>
       </div>
 
-      {/* Dismissible HubSpot-style onboarding checklist */}
+      {/* Dismissible onboarding checklist */}
       <GettingStartedChecklist
         me={me}
         manifest={manifest}
@@ -267,24 +267,31 @@ export default function DashboardPage() {
           <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {kpiOrder.map((id) => {
               const kpi = kpiCards[id];
+              const accentMap: Record<KpiId, string> = {
+                leads_total: "#8470ff",
+                ai_qualified: "#3ec972",
+                pipeline_aed: "#67bfff",
+                tasks_due: "#f0bb33",
+              };
+              const color = accentMap[id];
               return (
                 <SortableCard key={id} id={id}>
                   {(dragHandle) => (
-                    <Card className="h-full gap-3 py-4">
-                      <CardHeader className="px-4 pb-0">
+                    <Card className="h-full gap-3 p-4 transition-colors hover:border-primary/40">
+                      <CardHeader className="p-0">
                         <div className="flex items-center justify-between gap-2">
-                          <CardDescription className="text-xs">
+                          <CardDescription className="text-xs font-medium text-muted-foreground">
                             {kpi.label}
                           </CardDescription>
                           {dragHandle}
                         </div>
-                        <CardTitle className="text-xl font-semibold tracking-tight tabular-nums">
+                        <CardTitle className="text-2xl font-semibold tracking-tight tabular-nums">
                           {kpi.value}
                         </CardTitle>
                       </CardHeader>
-                      <CardContent className="space-y-1 px-4">
-                        <KpiSparkline data={kpi.series} />
-                        <p className="text-[11px] text-muted-foreground">
+                      <CardContent className="space-y-1.5 p-0">
+                        <KpiSparkline data={kpi.series} color={color} />
+                        <p className="text-xs text-muted-foreground">
                           {kpi.hint}
                         </p>
                       </CardContent>
@@ -387,7 +394,7 @@ export default function DashboardPage() {
                             </div>
                             <Badge
                               variant="secondary"
-                              className="text-[10px] font-normal"
+                              className="text-[11px] font-normal"
                             >
                               {mod.is_primary_blueprint
                                 ? "Primary blueprint"

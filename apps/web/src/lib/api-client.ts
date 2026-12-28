@@ -832,6 +832,22 @@ export async function fetchActiveManifests(): Promise<ActiveManifestDto[]> {
   });
 }
 
+export interface AiGenerateScreenResponse {
+  engine: "gemini" | "local_planner" | string;
+  explanation: string;
+  manifest: DynamicManifestV2;
+}
+
+export async function generateScreenWithAi(
+  prompt: string
+): Promise<AiGenerateScreenResponse> {
+  return apiFetch<AiGenerateScreenResponse>("/modules/ai-generate", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify({ prompt }),
+  });
+}
+
 export async function publishManifest(input: {
   module_slug: string;
   display_name: string;
@@ -1655,16 +1671,103 @@ export interface FulfillmentOrderDto {
   status: "queued" | "picking" | "packed" | "dispatched" | "delivered" | string;
   tracking_code: string;
   vehicle_code: string | null;
+  vehicle_type: "car" | "van" | "truck" | "bike" | "arrow" | string;
   driver_name: string | null;
   route_name: string | null;
   eta_minutes: number | null;
   speed_kmh: number | null;
+  lat: number | null;
+  lng: number | null;
+  heading: number | null;
+  stops_away: number | null;
+  public_tracking_token: string | null;
+  last_ping_at: string | null;
+  proof_of_delivery_note: string | null;
+  delivered_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
+export interface FleetPingDto {
+  id?: string;
+  order_id?: string;
+  vehicle_code?: string | null;
+  lat: number;
+  lng: number;
+  speed_kmh: number;
+  heading: number | null;
+  source?: string;
+  recorded_at: string;
+}
+
+export interface PublicTrackingDto {
+  order_number: string;
+  status: "queued" | "picking" | "packed" | "dispatched" | "delivered" | string;
+  vehicle_code: string | null;
+  vehicle_type: "car" | "van" | "truck" | "bike" | "arrow" | string;
+  driver_name: string | null;
+  route_name: string | null;
+  eta_minutes: number | null;
+  speed_kmh: number | null;
+  lat: number | null;
+  lng: number | null;
+  heading: number | null;
+  stops_away: number | null;
+  last_ping_at: string | null;
+  delivered_at: string | null;
+  proof_of_delivery_note: string | null;
+  created_at: string;
+  updated_at: string;
+  pings: FleetPingDto[];
+}
+
 export async function listFulfillmentOrders(): Promise<FulfillmentOrderDto[]> {
   return apiFetch<FulfillmentOrderDto[]>("/operations/orders", { auth: true });
+}
+
+export async function listOrderPings(orderId: string): Promise<FleetPingDto[]> {
+  return apiFetch<FleetPingDto[]>(
+    `/operations/orders/${encodeURIComponent(orderId)}/pings`,
+    { auth: true }
+  );
+}
+
+export async function simulateOrderStep(orderId: string): Promise<FulfillmentOrderDto> {
+  return apiFetch<FulfillmentOrderDto>(
+    `/operations/orders/${encodeURIComponent(orderId)}/simulate-step`,
+    {
+      method: "POST",
+      auth: true,
+    }
+  );
+}
+
+export async function ingestOrderTelemetry(
+  orderId: string,
+  input: {
+    lat: number;
+    lng: number;
+    speed_kmh: number;
+    heading?: number;
+    eta_minutes?: number;
+    stops_away?: number;
+    source?: "gps_webhook" | "simulator" | "driver_pwa" | "manual";
+  }
+): Promise<FulfillmentOrderDto> {
+  return apiFetch<FulfillmentOrderDto>(
+    `/operations/orders/${encodeURIComponent(orderId)}/telemetry`,
+    {
+      method: "POST",
+      auth: true,
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function getPublicTracking(token: string): Promise<PublicTrackingDto> {
+  return apiFetch<PublicTrackingDto>(`/track/${encodeURIComponent(token)}`, {
+    auth: false,
+  });
 }
 
 export async function createFulfillmentOrder(input: {
@@ -1674,6 +1777,7 @@ export async function createFulfillmentOrder(input: {
   shelf_bin?: string;
   items_count?: number;
   order_value_aed?: number;
+  vehicle_type?: "car" | "van" | "truck" | "bike" | "arrow";
 }): Promise<FulfillmentOrderDto> {
   return apiFetch<FulfillmentOrderDto>("/operations/orders", {
     method: "POST",
@@ -1689,10 +1793,16 @@ export async function updateFulfillmentOrder(
     warehouse_zone?: string;
     shelf_bin?: string;
     vehicle_code?: string;
+    vehicle_type?: "car" | "van" | "truck" | "bike" | "arrow";
     driver_name?: string;
     route_name?: string;
     eta_minutes?: number;
     speed_kmh?: number;
+    lat?: number;
+    lng?: number;
+    heading?: number;
+    stops_away?: number;
+    proof_of_delivery_note?: string;
   }
 ): Promise<FulfillmentOrderDto> {
   return apiFetch<FulfillmentOrderDto>(
@@ -1753,5 +1863,747 @@ export async function runReadOnlySql(sql: string): Promise<ReadOnlySqlResponse> 
     method: "POST",
     auth: true,
     body: JSON.stringify({ sql }),
+  });
+}
+
+// --- B2B Companies & Developer Platform Monitoring ---
+
+export interface CompanyDto {
+  id: string;
+  tenant_id: string;
+  name: string;
+  domain: string | null;
+  industry: string | null;
+  country: string;
+  phone: string | null;
+  annual_revenue_aed: number;
+  owner_id: string | null;
+  lead_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DomainEventDto {
+  id: string;
+  event_type: string;
+  aggregate_type: string;
+  aggregate_id: string;
+  payload: Record<string, unknown>;
+  status: "pending" | "processed" | "failed" | string;
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+  processed_at: string | null;
+}
+
+export interface DeveloperUsageSummary {
+  leads_count: number;
+  companies_count: number;
+  orders_count: number;
+  sequences_count: number;
+  events_pending: number;
+  events_processed: number;
+  events_failed: number;
+  events_total: number;
+}
+
+export async function listCompanies(q?: string): Promise<CompanyDto[]> {
+  const qs = q?.trim() ? `?q=${encodeURIComponent(q.trim())}` : "";
+  return apiFetch<CompanyDto[]>(`/companies${qs}`, { auth: true });
+}
+
+export async function createCompany(input: {
+  name: string;
+  domain?: string;
+  industry?: string;
+  country?: string;
+  phone?: string;
+  annual_revenue_aed?: number;
+}): Promise<CompanyDto> {
+  return apiFetch<CompanyDto>("/companies", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function listDomainEvents(): Promise<DomainEventDto[]> {
+  return apiFetch<DomainEventDto[]>("/developer/events", { auth: true });
+}
+
+export async function getDeveloperUsage(): Promise<DeveloperUsageSummary> {
+  return apiFetch<DeveloperUsageSummary>("/developer/usage", { auth: true });
+}
+
+// --- Customer Support Tickets & Dynamic CRM Segments ---
+
+export interface TicketDto {
+  id: string;
+  tenant_id: string;
+  lead_id: string | null;
+  company_id: string | null;
+  ticket_number: string;
+  subject: string;
+  description: string;
+  channel: "whatsapp" | "email" | "phone" | "web_chat" | "manual" | string;
+  priority: "low" | "medium" | "high" | "urgent" | string;
+  status: "open" | "in_progress" | "waiting" | "resolved" | "closed" | string;
+  assigned_to: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SegmentDto {
+  id: string;
+  tenant_id: string;
+  name: string;
+  description: string;
+  filter_json: {
+    stage?: string;
+    source?: string;
+    min_score?: number;
+    min_value_aed?: number;
+  };
+  match_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listTickets(status?: string): Promise<TicketDto[]> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  return apiFetch<TicketDto[]>(`/tickets${qs}`, { auth: true });
+}
+
+export async function createTicket(input: {
+  subject: string;
+  description?: string;
+  channel?: string;
+  priority?: string;
+  lead_id?: string;
+  company_id?: string;
+}): Promise<TicketDto> {
+  return apiFetch<TicketDto>("/tickets", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateTicket(
+  id: string,
+  input: { status?: string; priority?: string }
+): Promise<TicketDto> {
+  return apiFetch<TicketDto>(`/tickets/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function listSegments(): Promise<SegmentDto[]> {
+  return apiFetch<SegmentDto[]>("/segments", { auth: true });
+}
+
+export async function createSegment(input: {
+  name: string;
+  description?: string;
+  filter_json: {
+    stage?: string;
+    source?: string;
+    min_score?: number;
+    min_value_aed?: number;
+  };
+}): Promise<SegmentDto> {
+  return apiFetch<SegmentDto>("/segments", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteSegment(id: string): Promise<void> {
+  return apiFetch<void>(`/segments/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+// --- Paid Ads Attribution & SEO Suite ---
+
+export interface AdCampaignDto {
+  id: string;
+  tenant_id: string;
+  name: string;
+  platform: "meta_ads" | "google_ads" | "tiktok_ads" | "linkedin_ads" | "seo_organic" | string;
+  utm_campaign: string;
+  status: "draft" | "active" | "paused" | "ended" | string;
+  currency: string;
+  budget_amount: number;
+  spend_amount: number;
+  impressions: number;
+  clicks: number;
+  ctr_pct: number;
+  cpc: number;
+  attributed_leads: number;
+  attributed_pipeline: number;
+  won_revenue: number;
+  cpl: number;
+  roas: number;
+  landing_url: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SeoPageDto {
+  id: string;
+  tenant_id: string;
+  url: string;
+  title: string;
+  meta_description: string;
+  primary_keyword: string;
+  current_rank: number | null;
+  target_rank: number | null;
+  monthly_traffic: number;
+  seo_score: number;
+  indexed: boolean;
+  status: "optimized" | "needs_work" | "draft" | string;
+  audit_issues: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+// --- 1-Click Authorized Ad Account Connections ---
+
+export interface AdAccountDto {
+  provider: "meta_ads" | "google_ads" | "tiktok_ads" | "linkedin_ads" | "snapchat_ads" | string;
+  label: string;
+  status: "connected" | "disconnected" | string;
+  connection_mode: "oauth_live" | "sandbox" | string;
+  oauth_configured: boolean;
+  account_label: string;
+  external_account_id: string | null;
+  connected_at: string | null;
+}
+
+export interface ConnectAdAccountResponse {
+  provider: string;
+  status: string;
+  connection_mode: string;
+  oauth_configured: boolean;
+  redirect_url: string | null;
+  message: string;
+}
+
+// --- Website Analyzer & Business-Scoped AI Onboarding / Assistant ---
+
+export interface AnalyzeWebsiteResponse {
+  url: string;
+  business_name: string;
+  sector_slug: string;
+  sector_label: string;
+  summary: string;
+  recommended_screens: string[];
+  recommended_kpis: string[];
+  omitted_areas: string[];
+  scraped_title: string;
+  scraped_description: string;
+}
+
+export interface AiOnboardingChatResponse {
+  reply: string;
+  refused: boolean;
+  language: "ta" | "en" | string;
+  sector_slug: string;
+  sector_label: string;
+  suggested_screens: string[];
+  suggested_kpis: string[];
+  engine: string;
+}
+
+export interface AnalyzeGithubResponse {
+  repo: string;
+  detected_stack: string[];
+  scanned_files: string[];
+  entities: string[];
+  sector_slug: string;
+  sector_label: string;
+  summary: string;
+  recommended_screens: string[];
+  recommended_kpis: string[];
+  omitted_areas: string[];
+}
+
+export interface AnalyzeAppApiResponse {
+  api_url: string;
+  api_type: string;
+  entities: string[];
+  sector_slug: string;
+  sector_label: string;
+  summary: string;
+  recommended_screens: string[];
+  recommended_kpis: string[];
+  omitted_areas: string[];
+}
+
+export async function analyzeBusinessWebsite(
+  url: string
+): Promise<AnalyzeWebsiteResponse> {
+  return apiFetch<AnalyzeWebsiteResponse>("/onboarding/analyze-website", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify({ url }),
+  });
+}
+
+export interface GithubAuthorizeResponse {
+  oauth_configured: boolean;
+  redirect_url: string | null;
+  message: string;
+}
+
+export interface GithubRepoItem {
+  full_name: string;
+  name: string;
+  private: boolean;
+  language: string | null;
+  description: string | null;
+  updated_at: string | null;
+}
+
+export interface GithubReposResponse {
+  login: string;
+  repos: GithubRepoItem[];
+  access_token: string | null;
+}
+
+export async function startGithubOAuth(): Promise<GithubAuthorizeResponse> {
+  const redirect =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/onboarding/github`
+      : undefined;
+  const qs = redirect ? `?redirect_uri=${encodeURIComponent(redirect)}` : "";
+  return apiFetch<GithubAuthorizeResponse>(`/onboarding/github/authorize${qs}`, {
+    auth: true,
+  });
+}
+
+export async function exchangeGithubOAuthCode(
+  code: string
+): Promise<GithubReposResponse> {
+  return apiFetch<GithubReposResponse>("/onboarding/github/exchange", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify({ code }),
+  });
+}
+
+export async function listGithubRepos(input: {
+  username?: string;
+  access_token?: string;
+}): Promise<GithubReposResponse> {
+  return apiFetch<GithubReposResponse>("/onboarding/github/repos", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function analyzeGithubRepo(input: {
+  repo_url: string;
+  github_token?: string;
+}): Promise<AnalyzeGithubResponse> {
+  return apiFetch<AnalyzeGithubResponse>("/onboarding/analyze-github", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function analyzeExistingAppApi(input: {
+  api_url: string;
+  anon_key?: string;
+}): Promise<AnalyzeAppApiResponse> {
+  return apiFetch<AnalyzeAppApiResponse>("/onboarding/analyze-app-api", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function sendAiOnboardingChat(input: {
+  message: string;
+  sector_slug?: string;
+  business_summary?: string;
+  website_url?: string;
+}): Promise<AiOnboardingChatResponse> {
+  return apiFetch<AiOnboardingChatResponse>("/onboarding/ai-chat", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function listAdAccounts(): Promise<AdAccountDto[]> {
+  return apiFetch<AdAccountDto[]>("/ads/accounts", { auth: true });
+}
+
+export async function connectAdAccount(
+  provider: string
+): Promise<ConnectAdAccountResponse> {
+  return apiFetch<ConnectAdAccountResponse>(
+    `/ads/accounts/${encodeURIComponent(provider)}/connect`,
+    { method: "POST", auth: true }
+  );
+}
+
+export async function disconnectAdAccount(
+  provider: string
+): Promise<ConnectAdAccountResponse> {
+  return apiFetch<ConnectAdAccountResponse>(
+    `/ads/accounts/${encodeURIComponent(provider)}/disconnect`,
+    { method: "POST", auth: true }
+  );
+}
+
+export async function listAdCampaigns(): Promise<AdCampaignDto[]> {
+  return apiFetch<AdCampaignDto[]>("/ads/campaigns", { auth: true });
+}
+
+export async function createAdCampaign(input: {
+  name: string;
+  platform: string;
+  utm_campaign?: string;
+  currency?: string;
+  budget_amount?: number;
+  spend_amount?: number;
+  impressions?: number;
+  clicks?: number;
+  landing_url?: string;
+}): Promise<AdCampaignDto> {
+  return apiFetch<AdCampaignDto>("/ads/campaigns", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateAdCampaign(
+  id: string,
+  input: { status?: string; spend_amount?: number; impressions?: number; clicks?: number; budget_amount?: number }
+): Promise<void> {
+  return apiFetch<void>(`/ads/campaigns/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteAdCampaign(id: string): Promise<void> {
+  return apiFetch<void>(`/ads/campaigns/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+export async function listSeoPages(): Promise<SeoPageDto[]> {
+  return apiFetch<SeoPageDto[]>("/seo/pages", { auth: true });
+}
+
+export async function createSeoPage(input: {
+  url: string;
+  title: string;
+  meta_description: string;
+  primary_keyword: string;
+  current_rank?: number | null;
+  target_rank?: number | null;
+  monthly_traffic?: number;
+  indexed?: boolean;
+}): Promise<SeoPageDto> {
+  return apiFetch<SeoPageDto>("/seo/pages", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteSeoPage(id: string): Promise<void> {
+  return apiFetch<void>(`/seo/pages/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+// --- Marketing Email Campaigns (Segment-Targeted) ---
+
+export interface EmailCampaignDto {
+  id: string;
+  tenant_id: string;
+  segment_id: string | null;
+  segment_name: string | null;
+  name: string;
+  subject: string;
+  preview_text: string;
+  body_text: string;
+  status: "draft" | "scheduled" | "sent" | string;
+  recipient_count: number;
+  sent_count: number;
+  open_count: number;
+  click_count: number;
+  scheduled_at: string | null;
+  sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listEmailCampaigns(): Promise<EmailCampaignDto[]> {
+  return apiFetch<EmailCampaignDto[]>("/marketing/emails", { auth: true });
+}
+
+export async function createEmailCampaign(input: {
+  segment_id?: string | null;
+  name: string;
+  subject: string;
+  preview_text?: string;
+  body_text: string;
+}): Promise<EmailCampaignDto> {
+  return apiFetch<EmailCampaignDto>("/marketing/emails", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function sendEmailCampaign(id: string): Promise<{
+  id: string;
+  status: string;
+  recipient_count: number;
+  sent_count: number;
+}> {
+  return apiFetch(`/marketing/emails/${encodeURIComponent(id)}/send`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export async function deleteEmailCampaign(id: string): Promise<void> {
+  return apiFetch<void>(`/marketing/emails/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    auth: true,
+  });
+}
+
+// --- Templates/Snippets, Meeting Scheduler & Workflows ---
+
+export interface TemplateDto {
+  id: string;
+  title: string;
+  shortcut: string;
+  channel: string;
+  subject: string;
+  body: string;
+  usage_count: number;
+  created_at: string;
+}
+
+export interface MeetingLinkDto {
+  id: string;
+  slug: string;
+  title: string;
+  duration_minutes: number;
+  location_type: string;
+  is_active: boolean;
+  bookings_count: number;
+  created_at: string;
+}
+
+export interface WorkflowDto {
+  id: string;
+  name: string;
+  description: string;
+  trigger_event: string;
+  action_type: string;
+  action_config: Record<string, unknown>;
+  is_active: boolean;
+  run_count: number;
+  last_run_at: string | null;
+  created_at: string;
+}
+
+export async function listTemplates(): Promise<TemplateDto[]> {
+  return apiFetch<TemplateDto[]>("/templates", { auth: true });
+}
+export async function createTemplate(input: {
+  title: string;
+  shortcut?: string;
+  channel: string;
+  subject?: string;
+  body: string;
+}): Promise<TemplateDto> {
+  return apiFetch<TemplateDto>("/templates", { method: "POST", auth: true, body: JSON.stringify(input) });
+}
+export async function deleteTemplate(id: string): Promise<void> {
+  return apiFetch<void>(`/templates/${encodeURIComponent(id)}`, { method: "DELETE", auth: true });
+}
+
+export async function listMeetingLinks(): Promise<MeetingLinkDto[]> {
+  return apiFetch<MeetingLinkDto[]>("/meetings", { auth: true });
+}
+export async function createMeetingLink(input: {
+  slug: string;
+  title: string;
+  duration_minutes: number;
+  location_type: string;
+}): Promise<MeetingLinkDto> {
+  return apiFetch<MeetingLinkDto>("/meetings", { method: "POST", auth: true, body: JSON.stringify(input) });
+}
+export async function deleteMeetingLink(id: string): Promise<void> {
+  return apiFetch<void>(`/meetings/${encodeURIComponent(id)}`, { method: "DELETE", auth: true });
+}
+
+export async function listWorkflows(): Promise<WorkflowDto[]> {
+  return apiFetch<WorkflowDto[]>("/workflows", { auth: true });
+}
+export async function createWorkflow(input: {
+  name: string;
+  description?: string;
+  trigger_event: string;
+  action_type: string;
+  action_config?: Record<string, unknown>;
+}): Promise<WorkflowDto> {
+  return apiFetch<WorkflowDto>("/workflows", { method: "POST", auth: true, body: JSON.stringify(input) });
+}
+export async function toggleWorkflow(id: string, is_active: boolean): Promise<void> {
+  return apiFetch<void>(`/workflows/${encodeURIComponent(id)}`, { method: "PATCH", auth: true, body: JSON.stringify({ is_active }) });
+}
+export async function deleteWorkflow(id: string): Promise<void> {
+  return apiFetch<void>(`/workflows/${encodeURIComponent(id)}`, { method: "DELETE", auth: true });
+}
+export async function runPendingOutbox(): Promise<{ events_processed: number; actions_executed: number }> {
+  return apiFetch("/workflows/run-pending", { method: "POST", auth: true });
+}
+
+// --- Payments Revenue Hub (1-Click Redirect Connect & Payment Links) ---
+
+export interface PaymentGatewayDto {
+  id: string;
+  provider: "stripe" | "tabby" | "cashfree" | "razorpay" | "paytabs" | "telr" | string;
+  display_name: string;
+  status: "connected" | "pending" | "disconnected" | string;
+  account_id: string | null;
+  mode: string;
+  balance_available: number;
+  balance_pending: number;
+  balance_currency: string;
+  last_synced_at: string | null;
+  connected_at: string | null;
+}
+
+export interface PaymentTransactionDto {
+  id: string;
+  provider: string;
+  external_id: string;
+  customer_name: string;
+  customer_email: string;
+  currency: string;
+  amount: number;
+  status: string;
+  method: string;
+  created_at_provider: string | null;
+  synced_at: string;
+}
+
+export interface SyncGatewayResponse {
+  provider: string;
+  synced_count: number;
+  balance_available: number;
+  balance_pending: number;
+  balance_currency: string;
+  message: string;
+}
+
+export async function syncPaymentGateway(provider: string): Promise<SyncGatewayResponse> {
+  return apiFetch<SyncGatewayResponse>(
+    `/payments/gateways/${encodeURIComponent(provider)}/sync`,
+    { method: "POST", auth: true }
+  );
+}
+
+export async function paymentGatewayCallback(
+  provider: string,
+  code: string
+): Promise<SyncGatewayResponse> {
+  return apiFetch<SyncGatewayResponse>(
+    `/payments/gateways/${encodeURIComponent(provider)}/callback`,
+    { method: "POST", auth: true, body: JSON.stringify({ code }) }
+  );
+}
+
+export async function listPaymentTransactions(): Promise<PaymentTransactionDto[]> {
+  return apiFetch<PaymentTransactionDto[]>("/payments/transactions", { auth: true });
+}
+
+export interface ConnectGatewayResponse {
+  provider: string;
+  status: string;
+  redirect_url: string | null;
+  message: string;
+}
+
+export interface PaymentLinkDto {
+  id: string;
+  provider: string;
+  title: string;
+  customer_name: string;
+  currency: string;
+  amount: number;
+  status: "pending" | "paid" | "expired" | "cancelled" | string;
+  checkout_url: string;
+  paid_at: string | null;
+  created_at: string;
+}
+
+export async function listPaymentGateways(): Promise<PaymentGatewayDto[]> {
+  return apiFetch<PaymentGatewayDto[]>("/payments/gateways", { auth: true });
+}
+
+export async function connectPaymentGateway(provider: string): Promise<ConnectGatewayResponse> {
+  return apiFetch<ConnectGatewayResponse>(`/payments/gateways/${encodeURIComponent(provider)}/connect`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export async function disconnectPaymentGateway(provider: string): Promise<void> {
+  return apiFetch<void>(`/payments/gateways/${encodeURIComponent(provider)}/disconnect`, {
+    method: "POST",
+    auth: true,
+  });
+}
+
+export async function listPaymentLinks(): Promise<PaymentLinkDto[]> {
+  return apiFetch<PaymentLinkDto[]>("/payments/links", { auth: true });
+}
+
+export async function createPaymentLink(input: {
+  provider: string;
+  title: string;
+  customer_name?: string;
+  currency: string;
+  amount: number;
+}): Promise<PaymentLinkDto> {
+  return apiFetch<PaymentLinkDto>("/payments/links", {
+    method: "POST",
+    auth: true,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function markPaymentLinkPaid(id: string): Promise<void> {
+  return apiFetch<void>(`/payments/links/${encodeURIComponent(id)}/mark-paid`, {
+    method: "POST",
+    auth: true,
   });
 }

@@ -120,6 +120,7 @@ export default function LeadsPage() {
   );
   const [highValueOnly, setHighValueOnly] = React.useState(false);
   const [hotLeadsOnly, setHotLeadsOnly] = React.useState(false);
+  const [ownerScope, setOwnerScope] = React.useState<"all" | "my" | "unassigned">("all");
   const [selectedPipelineId, setSelectedPipelineId] = React.useState<string>("all");
   const [wonBanner, setWonBanner] = React.useState<string | null>(null);
   const [activeViewId, setActiveViewId] = React.useState<string | null>(null);
@@ -136,9 +137,13 @@ export default function LeadsPage() {
   const [createOpen, setCreateOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
   React.useEffect(() => {
-    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("import") === "1") {
-      setImportOpen(true);
-    }
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("import") === "1") setImportOpen(true);
+    if (sp.get("new") === "1") setCreateOpen(true);
+    const viewParam = sp.get("view");
+    if (viewParam === "my" || viewParam === "unassigned") setOwnerScope(viewParam);
+    if (viewParam === "hot") setHotLeadsOnly(true);
   }, []);
   const [scanNewOpen, setScanNewOpen] = React.useState(false);
   const [layoutStatus, setLayoutStatus] = React.useState<string | null>(null);
@@ -362,6 +367,8 @@ export default function LeadsPage() {
       if (selectedPipelineId !== "all" && l.pipeline_id && l.pipeline_id !== selectedPipelineId) return false;
       if (stageFilter !== "all" && l.stage !== stageFilter) return false;
       if (sourceFilter !== "all" && l.source !== sourceFilter) return false;
+      if (ownerScope === "my" && me?.user.id && l.assigned_to !== me.user.id) return false;
+      if (ownerScope === "unassigned" && l.assigned_to !== null) return false;
       if (highValueOnly && (l.estimated_value_aed ?? 0) < 10000) return false;
       if (hotLeadsOnly && (l.ai_score ?? 0) < 70) return false;
       if (!q) return true;
@@ -372,7 +379,7 @@ export default function LeadsPage() {
         (l.email ?? "").toLowerCase().includes(q)
       );
     });
-  }, [leadsQuery.data, search, selectedPipelineId, stageFilter, sourceFilter, highValueOnly, hotLeadsOnly]);
+  }, [leadsQuery.data, search, selectedPipelineId, stageFilter, sourceFilter, ownerScope, me?.user.id, highValueOnly, hotLeadsOnly]);
 
   const forecastSummary = React.useMemo(() => {
     const defaultProb: Record<string, number> = {
@@ -408,6 +415,7 @@ export default function LeadsPage() {
   const hasActiveFilters =
     stageFilter !== "all" ||
     sourceFilter !== "all" ||
+    ownerScope !== "all" ||
     highValueOnly ||
     hotLeadsOnly ||
     search.trim().length > 0;
@@ -415,10 +423,22 @@ export default function LeadsPage() {
   function resetFilters() {
     setStageFilter("all");
     setSourceFilter("all");
+    setOwnerScope("all");
     setHighValueOnly(false);
     setHotLeadsOnly(false);
     setSearch("");
     setActiveViewId(null);
+  }
+
+  function handleCopyViewLink() {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("view");
+    if (ownerScope !== "all") url.searchParams.set("view", ownerScope);
+    else if (hotLeadsOnly) url.searchParams.set("view", "hot");
+    void navigator.clipboard.writeText(url.toString());
+    setLayoutStatus("View link copied");
+    setTimeout(() => setLayoutStatus(null), 2000);
   }
 
   function applySavedView(view: SavedLeadView) {
@@ -556,7 +576,7 @@ export default function LeadsPage() {
                 <select
                   value={selectedPipelineId}
                   onChange={(e) => setSelectedPipelineId(e.target.value)}
-                  className="h-6 rounded-md border border-border bg-background px-2 text-[11px]"
+                  className="h-7 rounded-lg border border-border bg-background px-2 text-[11px] outline-none"
                 >
                   <option value="all">All Pipelines</option>
                   {(pipelinesQuery.data ?? []).map((p) => (
@@ -585,18 +605,18 @@ export default function LeadsPage() {
               placeholder={`Search ${manifest.record_label_plural.toLowerCase()}…`}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-8 w-56 pl-8 text-xs sm:w-64"
+              className="h-8 w-56 rounded-lg pl-8 text-xs sm:w-64"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5">
+            <div className="inline-flex h-8 items-center rounded-lg border border-border bg-muted/70 p-0.5">
               <button
                 type="button"
                 onClick={() => setViewMode("kanban")}
-                className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors ${
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
                   viewMode === "kanban"
-                    ? "bg-background text-foreground shadow-xs"
+                    ? "bg-card text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -606,9 +626,9 @@ export default function LeadsPage() {
               <button
                 type="button"
                 onClick={() => setViewMode("table")}
-                className={`inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors ${
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
                   viewMode === "table"
-                    ? "bg-background text-foreground shadow-xs"
+                    ? "bg-card text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -620,6 +640,7 @@ export default function LeadsPage() {
             <Button
               size="sm"
               variant="outline"
+              className="h-8 rounded-lg text-xs"
               onClick={handleExportCsv}
               disabled={filteredLeads.length === 0}
             >
@@ -629,12 +650,17 @@ export default function LeadsPage() {
             <Button
               size="sm"
               variant="outline"
+              className="h-8 rounded-lg text-xs"
               onClick={() => setImportOpen(true)}
             >
               <Upload className="size-3.5" />
               Import
             </Button>
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <Button
+              size="sm"
+              className="h-8 rounded-lg text-xs"
+              onClick={() => setCreateOpen(true)}
+            >
               <Plus className="size-3.5" />
               New {manifest.record_label_singular}
             </Button>
@@ -642,6 +668,7 @@ export default function LeadsPage() {
               <Button
                 size="sm"
                 variant={showArchived ? "secondary" : "outline"}
+                className="h-8 rounded-lg text-xs"
                 onClick={() => setShowArchived((prev) => !prev)}
               >
                 <Archive className="size-3.5" />
@@ -670,6 +697,34 @@ export default function LeadsPage() {
                 type="button"
                 onClick={() => {
                   setActiveViewId(null);
+                  setOwnerScope((prev) => (prev === "my" ? "all" : "my"));
+                }}
+                className={`inline-flex h-6 items-center rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                  ownerScope === "my"
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                My {manifest.record_label_plural}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveViewId(null);
+                  setOwnerScope((prev) => (prev === "unassigned" ? "all" : "unassigned"));
+                }}
+                className={`inline-flex h-6 items-center rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                  ownerScope === "unassigned"
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Unassigned
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveViewId(null);
                   setHotLeadsOnly((prev) => !prev);
                 }}
                 className={`inline-flex h-6 items-center rounded-md border px-2 text-[11px] font-medium transition-colors ${
@@ -679,6 +734,14 @@ export default function LeadsPage() {
                 }`}
               >
                 Hot Leads (70+)
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyViewLink}
+                className="inline-flex h-6 items-center rounded-md border border-border bg-background px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                title="Copy shareable link to current view"
+              >
+                Copy link
               </button>
               {savedViews.map((v) => (
                 <span
@@ -763,7 +826,7 @@ export default function LeadsPage() {
                   setStageFilter(e.target.value as "all" | LeadStage);
                   setActiveViewId(null);
                 }}
-                className="h-7 rounded-md border border-input bg-background px-2 text-[11px] outline-none"
+                className="h-7 rounded-lg border border-input bg-card px-2 text-[11px] outline-none"
               >
                 <option value="all">All stages</option>
                 {DEFAULT_STAGE_ORDER.map((s) => (
@@ -779,7 +842,7 @@ export default function LeadsPage() {
                   setSourceFilter(e.target.value as "all" | LeadSource);
                   setActiveViewId(null);
                 }}
-                className="h-7 rounded-md border border-input bg-background px-2 text-[11px] outline-none"
+                className="h-7 rounded-lg border border-input bg-card px-2 text-[11px] outline-none"
               >
                 <option value="all">All sources</option>
                 {(Object.keys(SOURCE_LABELS) as LeadSource[]).map((s) => (
@@ -794,10 +857,10 @@ export default function LeadsPage() {
                   setHighValueOnly((prev) => !prev);
                   setActiveViewId(null);
                 }}
-                className={`inline-flex h-7 items-center rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                className={`inline-flex h-7 items-center rounded-lg border px-2.5 text-[11px] font-medium transition-colors ${
                   highValueOnly
                     ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                    : "border-input bg-background text-muted-foreground hover:text-foreground"
+                    : "border-input bg-card text-muted-foreground hover:text-foreground"
                 }`}
               >
                 ≥ 10k
@@ -1035,7 +1098,7 @@ export default function LeadsPage() {
                   id="lead-source"
                   value={source}
                   onChange={(e) => setSource(e.target.value as LeadSource)}
-                  className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                  className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs outline-none"
                 >
                   {(Object.keys(SOURCE_LABELS) as LeadSource[]).map((s) => (
                     <option key={s} value={s}>
@@ -1052,7 +1115,7 @@ export default function LeadsPage() {
                   id="lead-stage"
                   value={stage}
                   onChange={(e) => setStage(e.target.value as LeadStage)}
-                  className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                  className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs outline-none"
                 >
                   {DEFAULT_STAGE_ORDER.map((s) => (
                     <option key={s} value={s}>

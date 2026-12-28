@@ -1,0 +1,25 @@
+{
+  "name": "@moduiq/mongo-events",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lightweight Node.js + TypeScript + Mongoose companion service for flexible, high-write ModuIQ CRM data (webhooks, activity logs, AI chat transcripts). PostgreSQL 17 remains primary for RBAC, billing, quotations, and payment ledgers.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mongoose": "^8.9.5",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

@@ -1,23 +1,35 @@
 "use client";
 
+import * as React from "react";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 
 export function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = React.useState(false);
+
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const isDark = mounted ? resolvedTheme === "dark" : true;
 
   return (
     <Button
-      variant="ghost"
-      size="icon-sm"
-      onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+      variant="outline"
+      size="sm"
+      onClick={() => setTheme(isDark ? "light" : "dark")}
       aria-label="Toggle color theme"
-      title="Toggle theme"
-      className="text-muted-foreground hover:text-foreground"
+      title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+      className="h-8 gap-1.5 rounded-lg border-border bg-card px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
     >
-      <Sun className="size-4 scale-100 rotate-0 transition-transform dark:scale-0 dark:-rotate-90" />
-      <Moon className="absolute size-4 scale-0 rotate-90 transition-transform dark:scale-100 dark:rotate-0" />
+      <span className="inline-flex size-3.5 items-center justify-center">
+        {isDark ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+      </span>
+      <span className="hidden sm:inline" suppressHydrationWarning>
+        {isDark ? "Light" : "Dark"}
+      </span>
     </Button>
   );
 }

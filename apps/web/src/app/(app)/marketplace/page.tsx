@@ -375,99 +375,116 @@ export default function MarketplacePage() {
   function renderBadge(mod: MarketplaceModuleDto) {
     if (mod.install_status === "active") {
       return (
-        <Badge className="gap-1 bg-emerald-600 text-[10px] font-medium text-white hover:bg-emerald-600">
-          <CheckCircle2 className="size-3" />
-          Enabled
-        </Badge>
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+          <CheckCircle2 className="size-3.5" />
+          Installed
+        </span>
       );
     }
     if (!mod.can_enable_on_plan) {
       return (
-        <Badge
-          variant="outline"
-          className="gap-1 border-amber-500/40 bg-amber-500/10 text-[10px] font-medium text-amber-700 dark:text-amber-300"
-        >
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
           <Lock className="size-3" />
-          Upgrade Plan
-        </Badge>
+          Upgrade required
+        </span>
       );
     }
     return (
-      <Badge variant="secondary" className="text-[10px] font-normal">
-        Install
-      </Badge>
+      <span className="text-xs font-normal text-muted-foreground">
+        Available
+      </span>
     );
   }
 
+  const allModules = marketplaceQuery.data?.modules ?? [];
+  const enabledCount = allModules.filter((m) => m.install_status === "active").length;
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <h2 className="text-xl font-semibold tracking-tight">
-              Feature Marketplace
-            </h2>
-            {marketplaceQuery.data && (
-              <Badge
-                variant="outline"
-                className="text-[11px] font-normal capitalize"
+      <section className="rounded-xl border border-border bg-card">
+        <div className="flex flex-col justify-between gap-4 p-5 lg:flex-row lg:items-center">
+          <div className="space-y-1">
+            <h2 className="text-xl font-semibold tracking-tight">Marketplace</h2>
+            <p className="text-xs text-muted-foreground">
+              Apps, add-ons, and {TEMPLATE_CATALOG.length} screen templates tailored for {manifest.sector_label}.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-background p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setTab("addons")}
+                className={`rounded-md px-3 py-1 font-medium transition-colors ${
+                  tab === "addons"
+                    ? "bg-muted text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
               >
-                {marketplaceQuery.data.plan_code} plan
-              </Badge>
+                Add-ons
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("templates")}
+                className={`rounded-md px-3 py-1 font-medium tabular-nums transition-colors ${
+                  tab === "templates"
+                    ? "bg-muted text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Templates ({TEMPLATE_CATALOG.length})
+              </button>
+            </div>
+            {canManage && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5 rounded-lg text-xs"
+                nativeButton={false}
+                render={<Link href="/studio" />}
+              >
+                <Plus className="size-3.5" />
+                New custom screen
+              </Button>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">
-            Apps, add-ons, and {TEMPLATE_CATALOG.length} ready-to-install screen
-            templates for {manifest.sector_label}.
-          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setTab("addons")}
-              className={`h-7 rounded px-2.5 font-medium transition-colors ${
-                tab === "addons"
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Add-ons
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("templates")}
-              className={`h-7 rounded px-2.5 font-medium tabular-nums transition-colors ${
-                tab === "templates"
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Templates ({TEMPLATE_CATALOG.length})
-            </button>
+        <div className="grid grid-cols-2 divide-y divide-border/70 border-t border-border/70 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="px-5 py-3.5">
+            <p className="text-[11px] font-medium text-muted-foreground">Installed add-ons</p>
+            <p className="mt-1 text-xl font-semibold tracking-tight text-emerald-600 tabular-nums dark:text-emerald-400">
+              {enabledCount}
+            </p>
           </div>
-          {canManage && (
-            <Button
-              size="sm"
-              variant="outline"
-              nativeButton={false}
-              render={<Link href="/studio" />}
-            >
-              <Plus className="size-3.5" />
-              New Custom Screen
-            </Button>
-          )}
+          <div className="px-5 py-3.5">
+            <p className="text-[11px] font-medium text-muted-foreground">Available add-ons</p>
+            <p className="mt-1 text-xl font-semibold tracking-tight tabular-nums">
+              {visibleModules.length}
+            </p>
+          </div>
+          <div className="px-5 py-3.5">
+            <p className="text-[11px] font-medium text-muted-foreground">Templates</p>
+            <p className="mt-1 text-xl font-semibold tracking-tight tabular-nums">
+              {TEMPLATE_CATALOG.length}
+            </p>
+          </div>
+          <div className="px-5 py-3.5">
+            <p className="text-[11px] font-medium text-muted-foreground">Plan tier</p>
+            <p className="mt-1 text-xl font-semibold tracking-tight capitalize">
+              {marketplaceQuery.data?.plan_code ?? "—"}
+            </p>
+          </div>
         </div>
-      </div>
+      </section>
 
       {notice && (
         <div
           role={notice.tone === "error" ? "alert" : "status"}
           className={
             notice.tone === "error"
-              ? "rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-              : "flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"
+              ? "rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+              : "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300"
           }
         >
           <span>{notice.text}</span>
@@ -486,13 +503,13 @@ export default function MarketplacePage() {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+              <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-card p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setScope("recommended")}
-                  className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                  className={`rounded-md px-3 py-1 font-medium transition-colors ${
                     scope === "recommended"
-                      ? "bg-background text-foreground shadow-xs"
+                      ? "bg-muted text-foreground"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -501,16 +518,16 @@ export default function MarketplacePage() {
                 <button
                   type="button"
                   onClick={() => setScope("all")}
-                  className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                  className={`rounded-md px-3 py-1 font-medium transition-colors ${
                     scope === "all"
-                      ? "bg-background text-foreground shadow-xs"
+                      ? "bg-muted text-foreground"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   All add-ons
                 </button>
               </div>
-              <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+              <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-card p-1 text-xs">
                 {(
                   [
                     ["all", "All"],
@@ -522,9 +539,9 @@ export default function MarketplacePage() {
                     key={val}
                     type="button"
                     onClick={() => setPriceFilter(val)}
-                    className={`h-7 rounded px-2.5 font-medium transition-colors ${
+                    className={`rounded-md px-3 py-1 font-medium transition-colors ${
                       priceFilter === val
-                        ? "bg-background text-foreground shadow-xs"
+                        ? "bg-muted text-foreground"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
@@ -533,33 +550,24 @@ export default function MarketplacePage() {
                 ))}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative">
-                <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
-                <Input
-                  placeholder="Search add-ons…"
-                  value={addonSearch}
-                  onChange={(e) => setAddonSearch(e.target.value)}
-                  className="h-8 w-48 pl-8 text-xs sm:w-56"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setTab("templates")}
-                className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-              >
-                Browse {TEMPLATE_CATALOG.length} templates →
-              </button>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
+              <Input
+                placeholder="Search add-ons…"
+                value={addonSearch}
+                onChange={(e) => setAddonSearch(e.target.value)}
+                className="h-9 w-56 rounded-lg pl-8 text-xs sm:w-64"
+              />
             </div>
           </div>
 
           {marketplaceQuery.isLoading ? (
-            <div className="flex items-center justify-center rounded-lg border border-border py-16 text-sm text-muted-foreground">
+            <div className="flex items-center justify-center rounded-xl border border-border bg-card py-16 text-xs text-muted-foreground">
               <Loader2 className="mr-2 size-4 animate-spin" />
               Loading marketplace catalog…
             </div>
           ) : marketplaceQuery.isError ? (
-            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive">
+            <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive">
               Failed to load marketplace: {marketplaceQuery.error.message}
             </div>
           ) : (
@@ -572,23 +580,23 @@ export default function MarketplacePage() {
                   toggleMutation.variables?.slug === mod.slug;
 
                 return (
-                  <Card key={mod.id} className="flex flex-col">
+                  <Card key={mod.id} className="flex flex-col rounded-xl border-border">
                     <CardHeader className="space-y-3 pb-3">
                       <div className="flex items-start justify-between gap-2">
                         {ADDON_BRAND_LOGOS[mod.slug] ? (
                           <BrandLogo
                             name={ADDON_BRAND_LOGOS[mod.slug]}
-                            className="size-9"
+                            className="size-10"
                           />
                         ) : (
-                          <span className="inline-flex size-9 items-center justify-center rounded-md border border-border bg-muted/40">
-                            <Icon className="size-4 text-foreground" />
+                          <span className="inline-flex size-10 items-center justify-center rounded-lg border border-border bg-muted/50">
+                            <Icon className="size-4.5 text-foreground" />
                           </span>
                         )}
                         {renderBadge(mod)}
                       </div>
                       <div className="space-y-1">
-                        <CardTitle className="flex items-center gap-2 text-sm font-medium">
+                        <CardTitle className="flex items-center gap-2 text-sm font-semibold">
                           {mod.display_name}
                         </CardTitle>
                         <CardDescription className="text-xs leading-relaxed">
@@ -597,7 +605,7 @@ export default function MarketplacePage() {
                       </div>
                     </CardHeader>
 
-                    <CardContent className="mt-auto flex items-center justify-between pt-0 pb-3 text-[11px] text-muted-foreground">
+                    <CardContent className="mt-auto flex items-center justify-between pt-0 pb-3 text-[11px] text-muted-foreground tabular-nums">
                       <span className="text-muted-foreground">
                         v{mod.latest_version ?? "1.0.0"}
                       </span>

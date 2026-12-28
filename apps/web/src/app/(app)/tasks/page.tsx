@@ -5,12 +5,12 @@ import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
-  Calendar,
   CheckCircle2,
   Circle,
   Loader2,
   Plus,
   RotateCcw,
+  Search,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
 import {
@@ -59,6 +60,7 @@ export default function TasksPage() {
   const [assigneeFilter, setAssigneeFilter] = React.useState<"all" | "me">(
     "all"
   );
+  const [search, setSearch] = React.useState("");
   const [createOpen, setCreateOpen] = React.useState(false);
 
   // Create form state
@@ -154,8 +156,18 @@ export default function TasksPage() {
     },
   });
 
-  const groups = React.useMemo(() => {
-    const today = localDateIso();
+  const allVisible = (tasksQuery.data ?? []).filter((t) => t.deleted_at === null);
+  const openTotal = allVisible.filter((t) => t.status !== "done").length;
+  const todayStr = localDateIso();
+  const overdueTotal = allVisible.filter(
+    (t) => t.status !== "done" && Boolean(t.due_date) && (t.due_date ?? "") < todayStr
+  ).length;
+  const dueTodayTotal = allVisible.filter(
+    (t) => t.status !== "done" && t.due_date === todayStr
+  ).length;
+
+  const qLower = search.trim().toLowerCase();
+  const filteredRows = React.useMemo(() => {
     const list = (tasksQuery.data ?? []).filter((t) => {
       if (statusFilter === "archived") return t.deleted_at !== null;
       if (t.deleted_at !== null) return false;
@@ -164,235 +176,217 @@ export default function TasksPage() {
       if (assigneeFilter === "me" && me && t.assigned_to !== me.user.id) {
         return false;
       }
+      if (
+        qLower &&
+        !t.title.toLowerCase().includes(qLower) &&
+        !(t.lead_name ?? "").toLowerCase().includes(qLower) &&
+        !(t.description ?? "").toLowerCase().includes(qLower)
+      ) {
+        return false;
+      }
       return true;
     });
-
-    const overdue: TaskDto[] = [];
-    const dueToday: TaskDto[] = [];
-    const upcoming: TaskDto[] = [];
-    const undated: TaskDto[] = [];
-    const completed: TaskDto[] = [];
-
-    for (const task of list) {
-      if (task.status === "done") {
-        completed.push(task);
-      } else if (!task.due_date) {
-        undated.push(task);
-      } else if (task.due_date < today) {
-        overdue.push(task);
-      } else if (task.due_date === today) {
-        dueToday.push(task);
-      } else {
-        upcoming.push(task);
-      }
-    }
-
-    return [
-      { key: "overdue", label: "Overdue", tone: "text-rose-500", items: overdue },
-      { key: "today", label: "Today", tone: "text-foreground", items: dueToday },
-      { key: "upcoming", label: "Upcoming", tone: "text-muted-foreground", items: upcoming },
-      { key: "undated", label: "No due date", tone: "text-muted-foreground", items: undated },
-      { key: "done", label: "Completed", tone: "text-emerald-600 dark:text-emerald-400", items: completed },
-    ].filter((g) => g.items.length > 0);
-  }, [tasksQuery.data, statusFilter, assigneeFilter, me]);
+    return list;
+  }, [tasksQuery.data, statusFilter, assigneeFilter, me, qLower]);
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <h2 className="text-xl font-semibold tracking-tight">
-              {manifest.tasks_label}
-            </h2>
-            <Badge variant="secondary" className="text-[11px] font-normal">
-              {tasksQuery.data?.filter((t) => t.status !== "done").length ?? 0}{" "}
-              open
-            </Badge>
+    <div className="space-y-4">
+      {/* Underline Tabs + Compact Metadata Row (no duplicate hero card or fake red/green KPI zeros) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2">
+        <div className="flex flex-wrap items-center gap-4">
+          <Tabs
+            value={statusFilter}
+            onValueChange={(v) => setStatusFilter(v as "active" | "all" | "done" | "archived")}
+          >
+            <TabsList variant="line">
+              <TabsTrigger value="active" className="text-xs">
+                Active
+              </TabsTrigger>
+              <TabsTrigger value="all" className="text-xs">
+                All
+              </TabsTrigger>
+              <TabsTrigger value="done" className="text-xs">
+                Done
+              </TabsTrigger>
+              {canRestore && (
+                <TabsTrigger value="archived" className="text-xs">
+                  Archived
+                </TabsTrigger>
+              )}
+            </TabsList>
+          </Tabs>
+          <div className="hidden items-center gap-2 text-xs text-muted-foreground tabular-nums md:flex">
+            <span>{openTotal} open</span>
+            {overdueTotal > 0 && (
+              <span className="font-medium text-rose-500">{overdueTotal} overdue</span>
+            )}
+            {dueTodayTotal > 0 && <span>{dueTodayTotal} due today</span>}
           </div>
-          <p className="text-xs text-muted-foreground">
-            Daily action list grouped by due date and filtered by assignee.
-          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
-            {(
-              (canRestore
-                ? ["active", "all", "done", "archived"]
-                : ["active", "all", "done"]) as ReadonlyArray<
-                "active" | "all" | "done" | "archived"
-              >
-            ).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setStatusFilter(mode)}
-                className={cn(
-                  "h-7 rounded px-2 font-medium capitalize transition-colors",
-                  statusFilter === mode
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {mode}
-              </button>
-            ))}
-          </div>
+        <Button size="sm" className="h-8 gap-1.5 rounded-lg text-xs" onClick={() => setCreateOpen(true)}>
+          <Plus className="size-3.5" />
+          New {manifest.tasks_label.toLowerCase().includes("recall") ? "follow-up" : "task"}
+        </Button>
+      </div>
 
-          <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setAssigneeFilter("all")}
-              className={cn(
-                "h-7 rounded px-2 font-medium transition-colors",
-                assigneeFilter === "all"
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
+      {/* Filter bar using Base UI Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="relative w-full max-w-xs">
+          <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search…"
+            className="h-8 rounded-lg pl-8 text-xs"
+          />
+        </div>
+
+        <Tabs
+          value={assigneeFilter}
+          onValueChange={(v) => setAssigneeFilter(v as "all" | "me")}
+        >
+          <TabsList className="h-8">
+            <TabsTrigger value="all" className="text-xs">
               Everyone
-            </button>
-            <button
-              type="button"
-              onClick={() => setAssigneeFilter("me")}
-              className={cn(
-                "h-7 rounded px-2 font-medium transition-colors",
-                assigneeFilter === "me"
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
+            </TabsTrigger>
+            <TabsTrigger value="me" className="text-xs">
               Assigned to me
-            </button>
-          </div>
-
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
-            <Plus className="size-3.5" />
-            New task
-          </Button>
-        </div>
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
 
       {tasksQuery.isLoading ? (
-        <div className="flex items-center justify-center rounded-lg border border-border py-16 text-sm text-muted-foreground">
+        <div className="flex items-center py-10 text-xs text-muted-foreground">
           <Loader2 className="mr-2 size-4 animate-spin" />
-          Loading tasks…
+          Loading…
         </div>
       ) : tasksQuery.isError ? (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive">
-          Failed to load tasks: {tasksQuery.error.message}
+        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3.5 text-xs text-destructive">
+          Failed to load: {tasksQuery.error.message}
         </div>
-      ) : groups.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border py-16 text-center">
-          <p className="text-sm font-medium text-foreground">All caught up</p>
-          <p className="text-xs text-muted-foreground">
-            No follow-ups match the active filters. Create a task to get started.
+      ) : filteredRows.length === 0 ? (
+        <div className="border-t border-border py-12 text-center">
+          <p className="text-sm font-medium text-foreground">No items match</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Adjust filters or create a new item.
           </p>
         </div>
       ) : (
-        <div className="space-y-6">
-          {groups.map((group) => (
-            <section key={group.key} className="space-y-2">
-              <div className="flex items-center gap-2 px-1">
-                <h3 className={cn("text-xs font-semibold", group.tone)}>
-                  {group.label}
-                </h3>
-                <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-normal">
-                  {group.items.length}
-                </Badge>
-              </div>
-              <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-                {group.items.map((task) => {
-                  const done = task.status === "done";
-                  const assignedToMe = Boolean(me && task.assigned_to === me.user.id);
-                  return (
-                    <div
-                      key={task.id}
-                      className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/30"
-                    >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <button
-                          type="button"
-                          onClick={() => toggleMutation.mutate(task)}
-                          aria-label={done ? "Mark incomplete" : "Mark complete"}
-                          className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
-                        >
-                          {done ? (
-                            <CheckCircle2 className="size-4 text-emerald-500" />
-                          ) : (
-                            <Circle className="size-4" />
-                          )}
-                        </button>
-                        <div className="min-w-0 space-y-0.5">
-                          <p
-                            className={cn(
-                              "text-xs font-medium text-foreground",
-                              done && "text-muted-foreground line-through"
-                            )}
-                          >
-                            {task.title}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                            {task.lead_name && (
-                              <Link
-                                href="/leads"
-                                className="underline-offset-4 hover:text-foreground hover:underline"
-                              >
-                                Lead: {task.lead_name}
-                              </Link>
-                            )}
-                            {assignedToMe && <span>· Assigned to you</span>}
-                            {task.description && (
-                              <span className="truncate">· {task.description}</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        {task.due_date && (
-                          <span className="hidden items-center gap-1 font-mono text-[10px] text-muted-foreground sm:inline-flex">
-                            <Calendar className="size-3" />
-                            {task.due_date}
-                          </span>
-                        )}
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "h-5 px-1.5 text-[10px] font-normal",
-                            PRIORITY_META[task.priority].className
-                          )}
-                        >
-                          {PRIORITY_META[task.priority].label}
-                        </Badge>
-                        {task.deleted_at ? (
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            disabled={restoreMutation.isPending}
-                            onClick={() => restoreMutation.mutate(task.id)}
-                          >
-                            <RotateCcw className="size-3" />
-                            Restore
-                          </Button>
+        <div className="overflow-x-auto border-t border-border">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-border text-[11px] font-medium text-muted-foreground">
+                <th className="w-10 py-2.5 pr-2" aria-label="Done" />
+                <th className="py-2.5 pr-4">Title</th>
+                <th className="py-2.5 pr-4">Related record</th>
+                <th className="py-2.5 pr-4">Assignee</th>
+                <th className="py-2.5 pr-4">Due date</th>
+                <th className="py-2.5 pr-4">Priority</th>
+                <th className="w-20 py-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/70">
+              {filteredRows.map((task) => {
+                const done = task.status === "done";
+                const assignedToMe = Boolean(me && task.assigned_to === me.user.id);
+                const overdue =
+                  !done && Boolean(task.due_date) && (task.due_date ?? "") < todayStr;
+                return (
+                  <tr key={task.id} className="transition-colors hover:bg-muted/30">
+                    <td className="py-3 pr-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleMutation.mutate(task)}
+                        aria-label={done ? "Mark incomplete" : "Mark complete"}
+                        className="flex items-center justify-center text-muted-foreground hover:text-foreground"
+                      >
+                        {done ? (
+                          <CheckCircle2 className="size-4 text-emerald-500" />
                         ) : (
-                          <Button
-                            variant="ghost"
-                            size="icon-xs"
-                            onClick={() => deleteMutation.mutate(task.id)}
-                            aria-label="Archive task"
-                            className="text-muted-foreground hover:text-destructive"
-                          >
-                            <Archive className="size-3.5" />
-                          </Button>
+                          <Circle className="size-4" />
                         )}
+                      </button>
+                    </td>
+                    <td className="py-3 pr-4">
+                      <div
+                        className={cn(
+                          "font-medium text-foreground",
+                          done && "text-muted-foreground line-through"
+                        )}
+                      >
+                        {task.title}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+                      {task.description && (
+                        <div className="mt-0.5 max-w-md truncate text-[11px] text-muted-foreground">
+                          {task.description}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 pr-4 text-muted-foreground">
+                      {task.lead_name ? (
+                        <Link
+                          href="/leads"
+                          className="underline-offset-4 hover:text-foreground hover:underline"
+                        >
+                          {task.lead_name}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className="py-3 pr-4 text-muted-foreground">
+                      {assignedToMe ? "You" : task.assigned_to ? "Teammate" : "Unassigned"}
+                    </td>
+                    <td
+                      className={cn(
+                        "whitespace-nowrap py-3 pr-4 font-mono text-[11px] tabular-nums",
+                        overdue ? "font-medium text-rose-500" : "text-muted-foreground"
+                      )}
+                    >
+                      {task.due_date ?? "—"}
+                    </td>
+                    <td className="whitespace-nowrap py-3 pr-4">
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "rounded-md text-[11px] font-normal",
+                          PRIORITY_META[task.priority].className
+                        )}
+                      >
+                        {PRIORITY_META[task.priority].label}
+                      </Badge>
+                    </td>
+                    <td className="whitespace-nowrap py-3 text-right">
+                      {task.deleted_at ? (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          className="h-7 rounded-md text-[11px]"
+                          disabled={restoreMutation.isPending}
+                          onClick={() => restoreMutation.mutate(task.id)}
+                        >
+                          <RotateCcw className="size-3" />
+                          Restore
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => deleteMutation.mutate(task.id)}
+                          aria-label="Archive item"
+                          className="size-7 rounded-md text-muted-foreground hover:text-destructive"
+                        >
+                          <Archive className="size-3.5" />
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 

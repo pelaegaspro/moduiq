@@ -864,6 +864,50 @@ fn build_tool_catalog(scopes: &[String]) -> Vec<Value> {
         }));
     }
 
+    if has("leads:read") {
+        tools.push(json!({
+            "name": "list_crm_tables",
+            "description": "List all tenant-scoped CRM database tables with live row counts inside your workspace (RLS-isolated).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }));
+        tools.push(json!({
+            "name": "query_crm_table",
+            "description": "Read rows as JSON from any allowed CRM database table inside your workspace (RLS-isolated, sensitive hashes automatically stripped).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "table": {
+                        "type": "string",
+                        "description": "Table name (e.g. leads, companies, tasks, quotations, fulfillment_orders, fleet_pings, gps_devices, tickets, segments, ad_accounts, ad_campaigns, seo_pages, email_campaigns, sequences, workflows, message_templates, meeting_links, payment_gateways, payment_links, pipelines, domain_events)."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                    }
+                },
+                "required": ["table"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }));
+    }
+
     tools
 }
 
@@ -1106,7 +1150,7 @@ async fn execute_tool(
 ) -> Result<Value, (i64, String)> {
     let has = |s: &str| principal.scopes.iter().any(|x| x == s);
     let required_scope = match tool_name {
-        "list_leads" | "get_lead" => "leads:read",
+        "list_leads" | "get_lead" | "list_crm_tables" | "query_crm_table" => "leads:read",
         "create_lead" | "update_lead" | "move_lead_stage" | "propose_archive_lead" => "leads:write",
         "list_tasks" => "tasks:read",
         "create_task" | "complete_task" => "tasks:write",
@@ -2002,6 +2046,114 @@ async fn execute_tool(
                         "id": rec_id,
                         "module_slug": slug,
                         "title": title
+                    }))
+                }
+                "list_crm_tables" => {
+                    sqlx::query("SELECT security.require_permission('leads:read')")
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+
+                    const ALLOWED_TABLES: &[&str] = &[
+                        "leads",
+                        "companies",
+                        "tasks",
+                        "quotations",
+                        "fulfillment_orders",
+                        "fleet_pings",
+                        "gps_devices",
+                        "tickets",
+                        "segments",
+                        "ad_accounts",
+                        "ad_campaigns",
+                        "seo_pages",
+                        "email_campaigns",
+                        "sequences",
+                        "workflows",
+                        "message_templates",
+                        "meeting_links",
+                        "payment_gateways",
+                        "payment_links",
+                        "pipelines",
+                        "domain_events",
+                    ];
+
+                    let mut summary = Vec::with_capacity(ALLOWED_TABLES.len());
+                    for tbl in ALLOWED_TABLES {
+                        let sql = format!("SELECT COUNT(*)::bigint FROM crm.{tbl}");
+                        let count: i64 = sqlx::query_scalar(&sql)
+                            .fetch_one(&mut **tx)
+                            .await
+                            .unwrap_or(0);
+                        summary.push(json!({ "table": tbl, "rows": count }));
+                    }
+                    Ok(json!({ "tables": summary }))
+                }
+                "query_crm_table" => {
+                    sqlx::query("SELECT security.require_permission('leads:read')")
+                        .execute(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+
+                    const ALLOWED_TABLES: &[&str] = &[
+                        "leads",
+                        "companies",
+                        "tasks",
+                        "quotations",
+                        "fulfillment_orders",
+                        "fleet_pings",
+                        "gps_devices",
+                        "tickets",
+                        "segments",
+                        "ad_accounts",
+                        "ad_campaigns",
+                        "seo_pages",
+                        "email_campaigns",
+                        "sequences",
+                        "workflows",
+                        "message_templates",
+                        "meeting_links",
+                        "payment_gateways",
+                        "payment_links",
+                        "pipelines",
+                        "domain_events",
+                    ];
+
+                    let raw_table = args
+                        .get("table")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_lowercase();
+                    let tbl = raw_table.strip_prefix("crm.").unwrap_or(&raw_table);
+                    if !ALLOWED_TABLES.contains(&tbl) {
+                        return Err(AppError::bad_request(
+                            "Table not in allowed CRM MCP list.",
+                        ));
+                    }
+                    let limit = args
+                        .get("limit")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(25)
+                        .clamp(1, 100);
+
+                    let sql = format!(
+                        "SELECT COALESCE(jsonb_agg(row_data), '[]'::jsonb) FROM (\
+                            SELECT (to_jsonb(t) - 'webhook_secret_hash') AS row_data \
+                            FROM crm.{tbl} t \
+                            LIMIT $1\
+                        ) sub"
+                    );
+                    let rows: Value = sqlx::query_scalar(&sql)
+                        .bind(limit)
+                        .fetch_one(&mut **tx)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                    let count = rows.as_array().map_or(0, Vec::len);
+                    Ok(json!({
+                        "table": tbl,
+                        "row_count": count,
+                        "rows": rows
                     }))
                 }
                 _ => Err(AppError::bad_request("Unknown tool.")),

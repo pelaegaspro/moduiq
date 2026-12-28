@@ -422,7 +422,7 @@ export default function DocumentsVaultPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5">
-                        <Badge variant="outline" className="text-[10px] font-normal">
+                        <Badge variant="outline" className="rounded-md text-[11px] font-normal">
                           {doc.doc_type}
                         </Badge>
                         {doc.is_verified && (
@@ -441,7 +441,7 @@ export default function DocumentsVaultPage() {
                           {metaEntries.map(([k, v]) => (
                             <span
                               key={k}
-                              className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px]"
+                              className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px]"
                             >
                               {k}: {String(v)}
                             </span>

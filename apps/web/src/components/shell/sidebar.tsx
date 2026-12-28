@@ -1,9 +1,10 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { BrandMark } from "@/components/brand-mark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,32 @@ interface SidebarProps {
   onNavigate?: () => void;
 }
 
+const GROUP_MAP: Record<string, string> = {
+  "/dashboard": "Core CRM",
+  "/leads": "Core CRM",
+  "/companies": "Core CRM",
+  "/tasks": "Core CRM",
+  "/tickets": "Core CRM",
+  "/segments": "Growth",
+  "/emails": "Growth",
+  "/ads": "Growth",
+  "/seo": "Growth",
+  "/quotes": "Operations",
+  "/payments": "Operations",
+  "/stockroom": "Operations",
+  "/fleet": "Operations",
+  "/documents": "Operations",
+  "/migrate": "AI & Automation",
+  "/sequences": "AI & Automation",
+  "/workflows": "AI & Automation",
+  "/templates": "AI & Automation",
+  "/meetings": "AI & Automation",
+  "/studio": "AI & Automation",
+  "/marketplace": "AI & Automation",
+};
+
+const GROUP_ORDER = ["Core CRM", "Growth", "Operations", "AI & Automation"];
+
 export function Sidebar({
   collapsed,
   onToggleCollapse,
@@ -35,6 +62,8 @@ export function Sidebar({
 }: SidebarProps) {
   const pathname = usePathname();
   const manifest = resolveSectorManifest(me);
+  const [closedGroups, setClosedGroups] = React.useState<Record<string, boolean>>({});
+
   const visibleItems = filterNavForMe(NAV_ITEMS, me).map((item) => {
     if (item.href === "/leads") return { ...item, title: manifest.record_label_plural };
     if (item.href === "/tasks") return { ...item, title: manifest.tasks_label };
@@ -58,6 +87,24 @@ export function Sidebar({
     })
   );
 
+  const groupedSections = React.useMemo(() => {
+    const map = new Map<string, NavItem[]>();
+    for (const item of workspaceItems) {
+      const grp = GROUP_MAP[item.href] ?? "Core CRM";
+      const list = map.get(grp) ?? [];
+      list.push(item);
+      map.set(grp, list);
+    }
+    return GROUP_ORDER.filter((g) => (map.get(g)?.length ?? 0) > 0).map((g) => ({
+      label: g,
+      items: map.get(g) ?? [],
+    }));
+  }, [workspaceItems]);
+
+  const toggleGroup = (label: string) => {
+    setClosedGroups((prev) => ({ ...prev, [label]: !prev[label] }));
+  };
+
   const statusMeta = {
     ok: { label: "API connected", dot: "bg-emerald-500" },
     degraded: { label: "API degraded", dot: "bg-amber-500" },
@@ -77,7 +124,7 @@ export function Sidebar({
     <aside
       className={cn(
         "flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200",
-        collapsed ? "w-14" : "w-58"
+        collapsed ? "w-14" : "w-60"
       )}
     >
       {/* Workspace header */}
@@ -95,10 +142,10 @@ export function Sidebar({
           <BrandMark />
           {!collapsed && (
             <div className="flex min-w-0 flex-col leading-none">
-              <span className="truncate text-sm font-semibold tracking-tight">
+              <span className="truncate text-sm font-semibold tracking-tight text-sidebar-accent-foreground">
                 {workspaceName}
               </span>
-              <span className="mt-0.5 truncate text-[11px] text-muted-foreground">
+              <span className="mt-0.5 truncate text-[11px] text-sidebar-foreground/60">
                 {workspaceMeta}
               </span>
             </div>
@@ -110,33 +157,38 @@ export function Sidebar({
             size="icon-xs"
             onClick={onToggleCollapse}
             aria-label="Collapse sidebar"
-            className="hidden text-muted-foreground hover:text-foreground lg:inline-flex"
+            className="hidden text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:inline-flex"
           >
             <PanelLeftClose className="size-3.5" />
           </Button>
         )}
       </div>
 
-      {/* Dynamic role/permission/module navigation */}
+      {/* Collapsible grouped navigation */}
       <nav
-        className="flex-1 space-y-5 overflow-y-auto px-2 py-3"
+        className="flex-1 space-y-3 overflow-y-auto px-2 py-3"
         aria-label="Sidebar navigation"
       >
-        {workspaceItems.length > 0 && (
+        {groupedSections.map((group) => (
           <SidebarSection
-            label="Workspace"
-            items={workspaceItems}
+            key={group.label}
+            label={group.label}
+            items={group.items}
             pathname={pathname}
             collapsed={collapsed}
+            isOpen={!closedGroups[group.label]}
+            onToggleGroup={() => toggleGroup(group.label)}
             onNavigate={onNavigate}
           />
-        )}
+        ))}
         {customModuleItems.length > 0 && (
           <SidebarSection
             label="Custom Modules"
             items={customModuleItems}
             pathname={pathname}
             collapsed={collapsed}
+            isOpen={!closedGroups["Custom Modules"]}
+            onToggleGroup={() => toggleGroup("Custom Modules")}
             onNavigate={onNavigate}
           />
         )}
@@ -146,6 +198,8 @@ export function Sidebar({
             items={settingsItems}
             pathname={pathname}
             collapsed={collapsed}
+            isOpen={!closedGroups["Settings"]}
+            onToggleGroup={() => toggleGroup("Settings")}
             onNavigate={onNavigate}
           />
         )}
@@ -176,13 +230,13 @@ export function Sidebar({
               size="icon-xs"
               onClick={onToggleCollapse}
               aria-label="Expand sidebar"
-              className="hidden text-muted-foreground hover:text-foreground lg:inline-flex"
+              className="hidden text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:inline-flex"
             >
               <PanelLeftOpen className="size-3.5" />
             </Button>
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 rounded-md bg-sidebar-accent/40 px-2 py-1.5 text-xs text-sidebar-foreground/75">
             <span className="flex min-w-0 items-center gap-2">
               <span
                 className={cn("size-1.5 shrink-0 rounded-full", statusMeta.dot)}
@@ -191,8 +245,8 @@ export function Sidebar({
             </span>
             {me && (
               <Badge
-                variant="outline"
-                className="h-4 shrink-0 px-1.5 text-[10px] font-normal capitalize"
+                variant="secondary"
+                className="h-5 shrink-0 px-2 text-[11px] font-medium capitalize"
               >
                 {me.role.name}
               </Badge>
@@ -209,79 +263,111 @@ function SidebarSection({
   items,
   pathname,
   collapsed,
+  isOpen,
+  onToggleGroup,
   onNavigate,
 }: {
   label: string;
   items: NavItem[];
   pathname: string;
   collapsed: boolean;
+  isOpen: boolean;
+  onToggleGroup: () => void;
   onNavigate?: () => void;
 }) {
+  const hasActive = items.some((item) =>
+    item.href === "/settings/team"
+      ? pathname.startsWith("/settings")
+      : pathname === item.href || pathname.startsWith(`${item.href}/`)
+  );
+  const expanded = isOpen || hasActive || collapsed;
+
   return (
     <div className="space-y-0.5">
       {!collapsed && (
-        <div className="px-2 pb-1 text-[11px] font-medium text-muted-foreground/80">
-          {label}
-        </div>
-      )}
-      {items.map((item) => {
-        const Icon = item.icon;
-        const active =
-          item.href === "/settings/team"
-            ? pathname.startsWith("/settings")
-            : pathname === item.href || pathname.startsWith(`${item.href}/`);
-
-        const content = (
-          <div
+        <button
+          type="button"
+          onClick={onToggleGroup}
+          className="flex w-full items-center justify-between rounded px-2 py-1 text-[11px] font-medium text-sidebar-foreground/50 transition-colors hover:text-sidebar-foreground/85"
+        >
+          <span>{label}</span>
+          <ChevronDown
             className={cn(
-              "group flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] font-medium transition-colors",
-              collapsed && "justify-center px-0",
-              active
-                ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                : item.ready
-                  ? "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
-                  : "cursor-default text-muted-foreground/55"
+              "size-3 transition-transform duration-150",
+              !expanded && "-rotate-90"
             )}
-          >
-            <Icon className="size-4 shrink-0" />
-            {!collapsed && (
-              <>
-                <span className="truncate">{item.title}</span>
-                {!item.ready && (
-                  <Badge
-                    variant="secondary"
-                    className="ml-auto h-4 px-1.5 text-[10px] font-normal text-muted-foreground"
-                  >
-                    Soon
-                  </Badge>
+          />
+        </button>
+      )}
+      {expanded &&
+        items.map((item) => {
+          const Icon = item.icon;
+          const active =
+            item.href === "/settings/team"
+              ? pathname.startsWith("/settings")
+              : pathname === item.href || pathname.startsWith(`${item.href}/`);
+
+          const content = (
+            <div
+              className={cn(
+                "group relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium transition-all",
+                collapsed && "justify-center px-0",
+                active
+                  ? "bg-primary/10 text-primary ring-1 ring-primary/25 dark:bg-primary/15 dark:text-white dark:ring-primary/30"
+                  : item.ready
+                    ? "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                    : "cursor-default text-sidebar-foreground/40"
+              )}
+            >
+              {active && !collapsed && (
+                <span className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-r-full bg-primary" />
+              )}
+              <Icon
+                className={cn(
+                  "size-4 shrink-0",
+                  active
+                    ? "text-primary dark:text-[#c4baff]"
+                    : "text-sidebar-foreground/65 group-hover:text-primary dark:group-hover:text-[#c4baff]"
                 )}
-              </>
-            )}
-          </div>
-        );
-
-        const interactive = item.ready ? (
-          <Link href={item.href} onClick={onNavigate}>
-            {content}
-          </Link>
-        ) : (
-          <div aria-disabled="true">{content}</div>
-        );
-
-        if (collapsed) {
-          return (
-            <Tooltip key={item.href}>
-              <TooltipTrigger render={<div />}>{interactive}</TooltipTrigger>
-              <TooltipContent side="right">
-                {item.title}
-                {!item.ready ? " (Step 7+)" : ""}
-              </TooltipContent>
-            </Tooltip>
+              />
+              {!collapsed && (
+                <>
+                  <span className="truncate">{item.title}</span>
+                  {!item.ready && (
+                    <Badge
+                      variant="secondary"
+                      className="ml-auto h-4 bg-sidebar-accent px-1.5 text-[11px] font-normal text-sidebar-foreground/65"
+                    >
+                      Soon
+                    </Badge>
+                  )}
+                </>
+              )}
+            </div>
           );
-        }
 
-        return <div key={item.href}>{interactive}</div>;
-      })}
+          const interactive = item.ready ? (
+            <Link href={item.href} onClick={onNavigate}>
+              {content}
+            </Link>
+          ) : (
+            <div aria-disabled="true">{content}</div>
+          );
+
+          if (collapsed) {
+            return (
+              <Tooltip key={item.href}>
+                <TooltipTrigger render={<div />}>{interactive}</TooltipTrigger>
+                <TooltipContent side="right">
+                  {item.title}
+                  {!item.ready ? " (Coming soon)" : ""}
+                </TooltipContent>
+              </Tooltip>
+            );
+          }
+
+          return <div key={item.href}>{interactive}</div>;
+        })}
     </div>
   );
 }
