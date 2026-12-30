@@ -21,6 +21,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   createFulfillmentOrder,
   listFulfillmentOrders,
   seedSampleOperations,
@@ -196,19 +203,25 @@ export default function StockroomPage() {
               </div>
               <div>
                 <label className="mb-1.5 block text-[11px] font-medium text-muted-foreground">Vehicle type</label>
-                <select
+                <Select
                   value={newVehicleType}
-                  onChange={(e) =>
-                    setNewVehicleType(e.target.value as "car" | "van" | "truck" | "bike" | "arrow")
-                  }
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
+                  onValueChange={(v) => {
+                    if (v) {
+                      setNewVehicleType(v as "car" | "van" | "truck" | "bike" | "arrow");
+                    }
+                  }}
                 >
-                  {VEHICLE_MODEL_OPTIONS.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger className="h-9 w-full rounded-lg text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {VEHICLE_MODEL_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.key} value={opt.key}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div>
                 <label className="mb-1.5 block text-[11px] font-medium text-muted-foreground">Shelf bin</label>

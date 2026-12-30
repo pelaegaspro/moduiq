@@ -24,6 +24,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useMe } from "@/hooks/use-me";
 import {
   createModuleRecord,
@@ -288,18 +295,23 @@ export default function DynamicModulePage() {
                 <Label htmlFor="dyn-status" className="text-xs">
                   Status
                 </Label>
-                <select
-                  id="dyn-status"
+                <Select
                   value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                  className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                  onValueChange={(v) => {
+                    if (v) setStatus(v);
+                  }}
                 >
-                  {manifest.statuses.map((st) => (
-                    <option key={st.key} value={st.key}>
-                      {st.label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="dyn-status" className="h-8 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {manifest.statuses.map((st) => (
+                      <SelectItem key={st.key} value={st.key}>
+                        {st.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
               {manifest.fields.map((field) => (
@@ -309,25 +321,29 @@ export default function DynamicModulePage() {
                     {field.required ? " *" : ""}
                   </Label>
                   {field.type === "select" ? (
-                    <select
-                      id={`dyn-f-${field.key}`}
-                      required={field.required}
-                      value={String(formData[field.key] ?? "")}
-                      onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          [field.key]: e.target.value,
-                        }))
-                      }
-                      className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                    <Select
+                      value={String(formData[field.key] ?? "") || "__none__"}
+                      onValueChange={(v) => {
+                        if (v !== null) {
+                          setFormData((prev) => ({
+                            ...prev,
+                            [field.key]: v === "__none__" ? "" : v,
+                          }));
+                        }
+                      }}
                     >
-                      <option value="">Select…</option>
-                      {(field.options ?? []).map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger id={`dyn-f-${field.key}`} className="h-8 w-full text-xs">
+                        <SelectValue placeholder="Select…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">Select…</SelectItem>
+                        {(field.options ?? []).map((opt) => (
+                          <SelectItem key={opt} value={opt}>
+                            {opt}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   ) : field.type === "boolean" ? (
                     <label className="flex items-center gap-2 text-xs">
                       <input

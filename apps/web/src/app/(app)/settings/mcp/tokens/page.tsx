@@ -24,6 +24,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   createMcpToken,
   listMcpTokens,
   revokeMcpToken,
@@ -348,17 +355,22 @@ export default function McpTokensPage() {
                   <Label htmlFor="tok-exp" className="text-xs">
                     Expiration
                   </Label>
-                  <select
-                    id="tok-exp"
+                  <Select
                     value={expiryDays}
-                    onChange={(e) => setExpiryDays(e.target.value)}
-                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                    onValueChange={(v) => {
+                      if (v) setExpiryDays(v);
+                    }}
                   >
-                    <option value="7">7 days</option>
-                    <option value="30">30 days</option>
-                    <option value="90">90 days</option>
-                    <option value="365">1 year</option>
-                  </select>
+                    <SelectTrigger id="tok-exp" className="h-8 w-full text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="7">7 days</SelectItem>
+                      <SelectItem value="30">30 days</SelectItem>
+                      <SelectItem value="90">90 days</SelectItem>
+                      <SelectItem value="365">1 year</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 {error && (

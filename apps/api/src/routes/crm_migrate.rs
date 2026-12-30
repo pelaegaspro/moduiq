@@ -298,55 +298,113 @@ async fn fetch_paginated_records(
                 "eu" => "eu",
                 _ => "com",
             };
-            let mut page = 1usize;
-            while out.len() < max_records {
-                let per_page = (max_records - out.len()).min(200);
-                let url = format!("https://www.zohoapis.{region}/crm/v2/Leads?page={page}&per_page={per_page}");
-                let res = client
-                    .get(&url)
-                    .header("Authorization", format!("Zoho-oauthtoken {token}"))
-                    .send()
-                    .await
-                    .map_err(|_| AppError::bad_request("Could not reach Zoho CRM API."))?;
-                if !res.status().is_success() {
-                    return Err(AppError::bad_request(format!(
-                        "Zoho CRM API rejected the request (HTTP {}). Check your OAuth token and region.",
-                        res.status().as_u16()
-                    )));
+            if include_contacts {
+                let mut page = 1usize;
+                while out.len() < max_records {
+                    let per_page = (max_records - out.len()).min(200);
+                    let url = format!("https://www.zohoapis.{region}/crm/v2/Leads?page={page}&per_page={per_page}");
+                    let res = client
+                        .get(&url)
+                        .header("Authorization", format!("Zoho-oauthtoken {token}"))
+                        .send()
+                        .await
+                        .map_err(|_| AppError::bad_request("Could not reach Zoho CRM API."))?;
+                    if res.status() == reqwest::StatusCode::NO_CONTENT {
+                        break;
+                    }
+                    if !res.status().is_success() {
+                        return Err(AppError::bad_request(format!(
+                            "Zoho CRM Leads API rejected the request (HTTP {}). Check your OAuth token, region ({region}), and ZohoCRM.modules.READ scope.",
+                            res.status().as_u16()
+                        )));
+                    }
+                    pages_fetched += 1;
+                    let body: Value = res.json().await.map_err(|_| AppError::bad_request("Invalid JSON from Zoho CRM Leads."))?;
+                    let items = body.get("data").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    if items.is_empty() {
+                        break;
+                    }
+                    for item in items {
+                        let ext_id = non_empty_str(item.get("id")).unwrap_or_default();
+                        let first = non_empty_str(item.get("First_Name")).unwrap_or_default();
+                        let last = non_empty_str(item.get("Last_Name")).unwrap_or_default();
+                        let full_name = format!("{first} {last}").trim().to_string();
+                        let email = non_empty_str(item.get("Email")).map(|e| e.to_lowercase());
+                        let phone = non_empty_str(item.get("Phone")).or_else(|| non_empty_str(item.get("Mobile")));
+                        let company_name = non_empty_str(item.get("Company"));
+                        let stage = map_stage(item.get("Lead_Status").and_then(|v| v.as_str()));
+                        out.push(NormalizedCrmRecord {
+                            external_id: format!("zoho_lead:{ext_id}"),
+                            record_type: "contact".into(),
+                            full_name: if full_name.is_empty() { email.clone().unwrap_or_else(|| "Zoho Lead".into()) } else { full_name },
+                            email,
+                            phone,
+                            company_name,
+                            stage,
+                            estimated_value_aed: 0.0,
+                            expected_close_date: None,
+                            notes: "Migrated directly from Zoho CRM (Leads)".into(),
+                        });
+                    }
+                    let more = body.pointer("/info/more_records").and_then(|v| v.as_bool()).unwrap_or(false);
+                    if !more {
+                        break;
+                    }
+                    page += 1;
                 }
-                pages_fetched += 1;
-                let body: Value = res.json().await.map_err(|_| AppError::bad_request("Invalid JSON from Zoho CRM."))?;
-                let items = body.get("data").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-                if items.is_empty() {
-                    break;
+            }
+            if include_deals && out.len() < max_records {
+                let mut page = 1usize;
+                while out.len() < max_records {
+                    let per_page = (max_records - out.len()).min(200);
+                    let url = format!("https://www.zohoapis.{region}/crm/v2/Deals?page={page}&per_page={per_page}");
+                    let res = client
+                        .get(&url)
+                        .header("Authorization", format!("Zoho-oauthtoken {token}"))
+                        .send()
+                        .await
+                        .map_err(|_| AppError::bad_request("Could not reach Zoho CRM Deals API."))?;
+                    if res.status() == reqwest::StatusCode::NO_CONTENT {
+                        break;
+                    }
+                    if !res.status().is_success() {
+                        return Err(AppError::bad_request(format!(
+                            "Zoho CRM Deals API rejected the request (HTTP {}). Grant ZohoCRM.modules.deals.READ or select Contacts only.",
+                            res.status().as_u16()
+                        )));
+                    }
+                    pages_fetched += 1;
+                    let body: Value = res.json().await.map_err(|_| AppError::bad_request("Invalid JSON from Zoho CRM Deals."))?;
+                    let items = body.get("data").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    if items.is_empty() {
+                        break;
+                    }
+                    for item in items {
+                        let ext_id = non_empty_str(item.get("id")).unwrap_or_default();
+                        let deal_name = non_empty_str(item.get("Deal_Name")).unwrap_or_else(|| "Zoho Deal".into());
+                        let company_name = non_empty_str(item.pointer("/Account_Name/name"));
+                        let amount = item.get("Amount").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0);
+                        let stage = map_stage(item.get("Stage").and_then(|v| v.as_str()));
+                        let close = non_empty_str(item.get("Closing_Date")).map(|d| d.chars().take(10).collect());
+                        out.push(NormalizedCrmRecord {
+                            external_id: format!("zoho_deal:{ext_id}"),
+                            record_type: "deal".into(),
+                            full_name: deal_name,
+                            email: None,
+                            phone: None,
+                            company_name,
+                            stage,
+                            estimated_value_aed: amount,
+                            expected_close_date: close,
+                            notes: "Migrated directly from Zoho CRM (Deals)".into(),
+                        });
+                    }
+                    let more = body.pointer("/info/more_records").and_then(|v| v.as_bool()).unwrap_or(false);
+                    if !more {
+                        break;
+                    }
+                    page += 1;
                 }
-                for item in items {
-                    let ext_id = non_empty_str(item.get("id")).unwrap_or_default();
-                    let first = non_empty_str(item.get("First_Name")).unwrap_or_default();
-                    let last = non_empty_str(item.get("Last_Name")).unwrap_or_default();
-                    let full_name = format!("{first} {last}").trim().to_string();
-                    let email = non_empty_str(item.get("Email")).map(|e| e.to_lowercase());
-                    let phone = non_empty_str(item.get("Phone")).or_else(|| non_empty_str(item.get("Mobile")));
-                    let company_name = non_empty_str(item.get("Company"));
-                    let stage = map_stage(item.get("Lead_Status").and_then(|v| v.as_str()));
-                    out.push(NormalizedCrmRecord {
-                        external_id: format!("zoho_lead:{ext_id}"),
-                        record_type: "contact".into(),
-                        full_name: if full_name.is_empty() { email.clone().unwrap_or_else(|| "Zoho Lead".into()) } else { full_name },
-                        email,
-                        phone,
-                        company_name,
-                        stage,
-                        estimated_value_aed: 0.0,
-                        expected_close_date: None,
-                        notes: "Migrated directly from Zoho CRM".into(),
-                    });
-                }
-                let more = body.pointer("/info/more_records").and_then(|v| v.as_bool()).unwrap_or(false);
-                if !more {
-                    break;
-                }
-                page += 1;
             }
             Ok((out, pages_fetched))
         }

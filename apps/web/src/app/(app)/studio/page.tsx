@@ -25,6 +25,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   generateScreenWithAi,
   publishManifest,
   fetchScreenBuilder,
@@ -571,19 +578,25 @@ export default function ScreenStudioPage() {
                 </Button>
                 {builderState.versions.length > 0 && (
                   <div className="flex items-center gap-2">
-                    <select
+                    <Select
                       value={selectedRollbackVersion}
-                      onChange={(e) => setSelectedRollbackVersion(e.target.value)}
-                      className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                      onValueChange={(v) => {
+                        if (v) setSelectedRollbackVersion(v);
+                      }}
                     >
-                      {builderState.versions.map((v) => (
-                        <option key={v.version_id} value={v.version}>
-                          {v.version}
-                          {v.is_current ? " (current)" : ""}
-                          {v.deprecated ? " (deprecated)" : ""}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger className="h-8 w-36 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {builderState.versions.map((v) => (
+                          <SelectItem key={v.version_id} value={v.version}>
+                            {v.version}
+                            {v.is_current ? " (current)" : ""}
+                            {v.deprecated ? " (deprecated)" : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <Button
                       size="sm"
                       variant="outline"
@@ -753,28 +766,33 @@ export default function ScreenStudioPage() {
                         }
                         className="h-8 flex-1 text-xs"
                       />
-                      <select
+                      <Select
                         value={field.type}
-                        onChange={(e) =>
+                        onValueChange={(v) => {
+                          if (!v) return;
                           setFields((prev) =>
                             prev.map((f) =>
                               f.id === field.id
                                 ? {
                                     ...f,
-                                    type: e.target.value as DynamicFieldType,
+                                    type: v as DynamicFieldType,
                                   }
                                 : f
                             )
-                          )
-                        }
-                        className="h-8 rounded-md border border-input bg-background px-2 text-xs outline-none"
+                          );
+                        }}
                       >
-                        {FIELD_TYPE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                        <SelectTrigger className="h-8 w-32 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {FIELD_TYPE_OPTIONS.map((opt) => (
+                            <SelectItem key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                       <label className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
                         <input
                           type="checkbox"

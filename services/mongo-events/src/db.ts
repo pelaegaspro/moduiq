@@ -38,3 +38,10 @@ export function getMongoStatus(): MongoStatus {
 export function isMongoConnected(): boolean {
   return mongoose.connection.readyState === 1;
 }
+
+export async function disconnectMongo(): Promise<void> {
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.disconnect();
+    console.log("[mongo-events] Disconnected from MongoDB.");
+  }
+}

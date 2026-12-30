@@ -296,6 +296,24 @@ export async function loginAccount(input: {
   return data;
 }
 
+export async function loginWithGoogleOAuth(input: {
+  code: string;
+  redirect_uri: string;
+}): Promise<AuthTokenResponse> {
+  const data = await apiFetch<AuthTokenResponse>("/auth/oauth/google", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  setSession({
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+    userId: data.user_id,
+    activeTenantId: data.active_tenant_id,
+    memberships: data.memberships,
+  });
+  return data;
+}
+
 export async function onboardWorkspace(input: {
   name: string;
   slug: string;

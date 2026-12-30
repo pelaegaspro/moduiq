@@ -9,6 +9,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { createTemplate, deleteTemplate, listTemplates } from "@/lib/api-client";
 
@@ -151,16 +158,22 @@ export default function TemplatesPage() {
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1.5">
                 <Label>Channel</Label>
-                <select
+                <Select
                   value={channel}
-                  onChange={(e) => setChannel(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
+                  onValueChange={(v) => {
+                    if (v) setChannel(v);
+                  }}
                 >
-                  <option value="whatsapp">WhatsApp</option>
-                  <option value="email">Email</option>
-                  <option value="call_script">Call script</option>
-                  <option value="snippet">Snippet</option>
-                </select>
+                  <SelectTrigger className="h-9 w-full rounded-lg text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="whatsapp">WhatsApp</SelectItem>
+                    <SelectItem value="email">Email</SelectItem>
+                    <SelectItem value="call_script">Call script</SelectItem>
+                    <SelectItem value="snippet">Snippet</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1.5">
                 <Label>Shortcut</Label>

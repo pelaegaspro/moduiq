@@ -42,6 +42,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   connectAdAccount,
   createAdCampaign,
   deleteAdCampaign,
@@ -567,14 +574,19 @@ export default function AdsPage() {
           <CardContent className="space-y-3 text-xs">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <Input value={utmBase} onChange={(e) => setUtmBase(e.target.value)} placeholder="Landing URL" className="h-9 rounded-lg text-xs" />
-              <select value={utmSrc} onChange={(e) => setUtmSrc(e.target.value)} className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs outline-none">
-                <option value="meta_ads">meta_ads</option>
-                <option value="google_ads">google_ads</option>
-                <option value="tiktok_ads">tiktok_ads</option>
-                <option value="linkedin_ads">linkedin_ads</option>
-                <option value="snapchat_ads">snapchat_ads</option>
-                <option value="seo_organic">seo_organic</option>
-              </select>
+              <Select value={utmSrc} onValueChange={(v) => v && setUtmSrc(String(v))}>
+                <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="meta_ads" className="text-xs">meta_ads</SelectItem>
+                  <SelectItem value="google_ads" className="text-xs">google_ads</SelectItem>
+                  <SelectItem value="tiktok_ads" className="text-xs">tiktok_ads</SelectItem>
+                  <SelectItem value="linkedin_ads" className="text-xs">linkedin_ads</SelectItem>
+                  <SelectItem value="snapchat_ads" className="text-xs">snapchat_ads</SelectItem>
+                  <SelectItem value="seo_organic" className="text-xs">seo_organic</SelectItem>
+                </SelectContent>
+              </Select>
               <Input value={utmTag} onChange={(e) => setUtmTag(e.target.value)} placeholder="utm_campaign slug" className="h-9 rounded-lg text-xs" />
             </div>
             <div className="flex gap-2">
@@ -613,14 +625,19 @@ export default function AdsPage() {
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label>Platform</Label>
-                <select value={platform} onChange={(e) => setPlatform(e.target.value)} className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs outline-none">
-                  <option value="meta_ads">Meta Ads</option>
-                  <option value="google_ads">Google Ads</option>
-                  <option value="tiktok_ads">TikTok Ads</option>
-                  <option value="linkedin_ads">LinkedIn Ads</option>
-                  <option value="snapchat_ads">Snapchat Ads</option>
-                  <option value="seo_organic">SEO Organic</option>
-                </select>
+                <Select value={platform} onValueChange={(v) => v && setPlatform(String(v))}>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="meta_ads" className="text-xs">Meta Ads</SelectItem>
+                    <SelectItem value="google_ads" className="text-xs">Google Ads</SelectItem>
+                    <SelectItem value="tiktok_ads" className="text-xs">TikTok Ads</SelectItem>
+                    <SelectItem value="linkedin_ads" className="text-xs">LinkedIn Ads</SelectItem>
+                    <SelectItem value="snapchat_ads" className="text-xs">Snapchat Ads</SelectItem>
+                    <SelectItem value="seo_organic" className="text-xs">SEO Organic</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <Label>UTM Campaign Slug</Label>

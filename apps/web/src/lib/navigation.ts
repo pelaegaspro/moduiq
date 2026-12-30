@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Boxes,
   Building2,
   Calendar,
@@ -14,6 +15,7 @@ import {
   LifeBuoy,
   Mail,
   Megaphone,
+  MessageCircle,
   Puzzle,
   Receipt,
   SearchCheck,
@@ -77,6 +79,14 @@ export const NAV_ITEMS: NavItem[] = [
     title: "Email Campaigns",
     href: "/emails",
     icon: Mail,
+    section: "workspace",
+    permission: "leads:read",
+    ready: true,
+  },
+  {
+    title: "WhatsApp Inbox",
+    href: "/inbox",
+    icon: MessageCircle,
     section: "workspace",
     permission: "leads:read",
     ready: true,
@@ -204,6 +214,14 @@ export const NAV_ITEMS: NavItem[] = [
     ready: true,
   },
   {
+    title: "Knowledge Base",
+    href: "/knowledge",
+    icon: BookOpen,
+    section: "workspace",
+    permission: "leads:read",
+    ready: true,
+  },
+  {
     title: "Migrate CRM",
     href: "/migrate",
     icon: Database,
@@ -264,6 +282,8 @@ export function getRouteTitle(pathname: string): string {
   if (pathname === "/meetings") return "Meeting Scheduler";
   if (pathname === "/sequences") return "Sequences & Automation";
   if (pathname.startsWith("/leads/")) return "Contact 360° Record";
+  if (pathname === "/inbox") return "WhatsApp Inbox";
+  if (pathname === "/knowledge") return "Knowledge Base";
   if (pathname === "/migrate") return "Migrate CRM";
   if (pathname === "/settings/team") return "Team & Roles";
   if (pathname === "/settings/database") return "Database & SQL";

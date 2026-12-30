@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import * as maplibregl from "maplibre-gl";
+import type { StyleSpecification } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
 
 export const VEHICLE_CORRIDORS: Record<string, [number, number][]> = {
   "DXB-204": [
@@ -63,6 +64,73 @@ const VEHICLE_OPTIONS: Array<{ key: VehicleIconType; label: string }> = [
   { key: "arrow", label: "Arrow" },
 ];
 
+function buildRasterStyle(theme: MapTheme): StyleSpecification {
+  if (theme === "satellite") {
+    return {
+      version: 8,
+      sources: {
+        esri_imagery: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+        },
+        esri_labels: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+        },
+      },
+      layers: [
+        { id: "esri-imagery-layer", type: "raster", source: "esri_imagery" },
+        {
+          id: "esri-labels-layer",
+          type: "raster",
+          source: "esri_labels",
+          paint: { "raster-opacity": 0.9 },
+        },
+      ],
+    };
+  }
+
+  if (theme === "dark") {
+    return {
+      version: 8,
+      sources: {
+        carto_dark: {
+          type: "raster",
+          tiles: [
+            "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
+            "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
+            "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+        },
+      },
+      layers: [{ id: "carto-dark-layer", type: "raster", source: "carto_dark" }],
+    };
+  }
+
+  return {
+    version: 8,
+    sources: {
+      osm: {
+        type: "raster",
+        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+        tileSize: 256,
+        maxzoom: 19,
+      },
+    },
+    layers: [{ id: "osm-layer", type: "raster", source: "osm" }],
+  };
+}
+
 function getVehicleMarkup(type: VehicleIconType, heading: number): string {
   const rot = `transform:rotate(${heading}deg);transition:transform 0.5s ease;`;
   if (type === "arrow") {
@@ -82,6 +150,80 @@ function getVehicleMarkup(type: VehicleIconType, heading: number): string {
       style="position:relative;height:${heightPx}px;width:auto;display:block;pointer-events:none;${rot}filter:drop-shadow(0 8px 10px rgba(0,0,0,0.58)) drop-shadow(0 2px 3px rgba(0,0,0,0.45));"
     />
   </div>`;
+}
+
+function emptyLineGeoJson(): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  return { type: "FeatureCollection", features: [] };
+}
+
+function lineGeoJson(latLngs: [number, number][]): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  if (latLngs.length < 2) return emptyLineGeoJson();
+  return {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "LineString",
+          // MapLibre GL / GeoJSON uses [lng, lat]
+          coordinates: latLngs.map(([lat, lng]) => [lng, lat]),
+        },
+      },
+    ],
+  };
+}
+
+function ensureRouteLayers(map: maplibregl.Map) {
+  if (!map.getSource("remaining-route")) {
+    map.addSource("remaining-route", {
+      type: "geojson",
+      data: emptyLineGeoJson(),
+    });
+  }
+  if (!map.getLayer("remaining-route-casing")) {
+    map.addLayer({
+      id: "remaining-route-casing",
+      type: "line",
+      source: "remaining-route",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#0c4a6e", "line-width": 9, "line-opacity": 0.55 },
+    });
+  }
+  if (!map.getLayer("remaining-route-line")) {
+    map.addLayer({
+      id: "remaining-route-line",
+      type: "line",
+      source: "remaining-route",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#38bdf8", "line-width": 4.5, "line-opacity": 0.98 },
+    });
+  }
+
+  if (!map.getSource("completed-route")) {
+    map.addSource("completed-route", {
+      type: "geojson",
+      data: emptyLineGeoJson(),
+    });
+  }
+  if (!map.getLayer("completed-route-casing")) {
+    map.addLayer({
+      id: "completed-route-casing",
+      type: "line",
+      source: "completed-route",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#064e3b", "line-width": 9, "line-opacity": 0.55 },
+    });
+  }
+  if (!map.getLayer("completed-route-line")) {
+    map.addLayer({
+      id: "completed-route-line",
+      type: "line",
+      source: "completed-route",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#10b981", "line-width": 4.5, "line-opacity": 1 },
+    });
+  }
 }
 
 interface FleetMapProps {
@@ -128,12 +270,12 @@ export function FleetMap({
   heightClass = "h-[440px]",
 }: FleetMapProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const mapRef = React.useRef<L.Map | null>(null);
-  const tileRef = React.useRef<L.TileLayer | null>(null);
-  const labelRef = React.useRef<L.TileLayer | null>(null);
-  const layersRef = React.useRef<L.Layer[]>([]);
+  const mapRef = React.useRef<maplibregl.Map | null>(null);
+  const markersRef = React.useRef<maplibregl.Marker[]>([]);
   const fittedIdRef = React.useRef<string | null>(null);
+  const [styleTick, setStyleTick] = React.useState(0);
   const [theme, setTheme] = React.useState<MapTheme>("satellite");
+  const initialThemeRef = React.useRef<MapTheme>("satellite");
   const [roadCoords, setRoadCoords] = React.useState<[number, number][] | null>(null);
 
   const dbVehicleType = selectedOrder?.vehicle_type;
@@ -163,74 +305,55 @@ export function FleetMap({
     };
   }, [originPoint, destPoint]);
 
-  // Initialize Leaflet map once
+  // Initialize MapLibre GL map once
   React.useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    const map = L.map(containerRef.current, {
-      center: [25.165, 55.225],
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: buildRasterStyle(initialThemeRef.current),
+      center: [55.225, 25.165],
       zoom: 12,
-      zoomControl: false,
       attributionControl: false,
     });
 
-    L.control.zoom({ position: "bottomright" }).addTo(map);
+    map.addControl(
+      new maplibregl.NavigationControl({ showCompass: true, showZoom: true }),
+      "bottom-right"
+    );
+
+    map.on("style.load", () => {
+      ensureRouteLayers(map);
+      setStyleTick((t) => t + 1);
+    });
+
     mapRef.current = map;
 
     return () => {
-      layersRef.current.forEach((l) => l.remove());
-      layersRef.current = [];
+      markersRef.current.forEach((m) => m.remove());
+      markersRef.current = [];
       map.remove();
       mapRef.current = null;
     };
   }, []);
 
-  // Theme layer + Satellite road/city labels overlay
+  // Switch MapLibre base style on theme toggle
   React.useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-
-    tileRef.current?.remove();
-    labelRef.current?.remove();
-    labelRef.current = null;
-
-    if (theme === "satellite") {
-      tileRef.current = L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        { maxZoom: 19 }
-      ).addTo(map);
-      labelRef.current = L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
-        { maxZoom: 19, opacity: 0.9 }
-      ).addTo(map);
-    } else {
-      tileRef.current = L.tileLayer(
-        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        {
-          maxZoom: 19,
-          className: theme === "dark" ? "map-tiles-dark" : "",
-        }
-      ).addTo(map);
-    }
+    if (theme === initialThemeRef.current) return;
+    initialThemeRef.current = theme;
+    map.setStyle(buildRasterStyle(theme));
   }, [theme]);
 
-  // Render road-snapped route, completed trail, hub pin, drop-off beacon, and live directional truck
+  // Render GPU GeoJSON routes, hub pin, drop-off beacon, and live directional vehicle markers
   React.useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-
-    layersRef.current.forEach((l) => l.remove());
-    layersRef.current = [];
-
-    const push = <T extends L.Layer>(layer: T): T => {
-      layer.addTo(map);
-      layersRef.current.push(layer);
-      return layer;
-    };
 
     const fullRoute = roadCoords && roadCoords.length >= 2 ? roadCoords : baseCorridor;
 
-    // Split road-snapped route into completed (behind truck) and remaining (ahead of truck)
+    // Split road-snapped route into completed (behind vehicle) and remaining (ahead)
     let splitIdx = 0;
     let bestDist = Infinity;
     for (let i = 0; i < fullRoute.length; i++) {
@@ -244,80 +367,52 @@ export function FleetMap({
 
     const completedRoute = fullRoute.slice(0, Math.max(2, splitIdx + 1));
     const remainingRoute = fullRoute.slice(Math.max(0, splitIdx));
-
-    // Remaining road path (glow casing + crisp solid blue route line)
-    if (remainingRoute.length >= 2 && selectedOrder?.status !== "delivered") {
-      push(
-        L.polyline(remainingRoute, {
-          color: "#0c4a6e",
-          weight: 9,
-          opacity: 0.55,
-          lineCap: "round",
-          lineJoin: "round",
-        })
-      );
-      push(
-        L.polyline(remainingRoute, {
-          color: "#38bdf8",
-          weight: 4.5,
-          opacity: 0.98,
-          lineCap: "round",
-          lineJoin: "round",
-        })
-      );
-    }
-
-    // Completed path (crisp emerald green road-snapped trail)
     const trailPts: [number, number][] =
       completedRoute.length >= 2
         ? completedRoute
         : pings.map((p) => [p.lat, p.lng] as [number, number]);
 
-    if (trailPts.length >= 2) {
-      push(
-        L.polyline(trailPts, {
-          color: "#064e3b",
-          weight: 9,
-          opacity: 0.55,
-          lineCap: "round",
-          lineJoin: "round",
-        })
+    if (map.isStyleLoaded()) {
+      ensureRouteLayers(map);
+      const remainingSrc = map.getSource("remaining-route") as maplibregl.GeoJSONSource | undefined;
+      remainingSrc?.setData(
+        selectedOrder?.status !== "delivered" ? lineGeoJson(remainingRoute) : emptyLineGeoJson()
       );
-      push(
-        L.polyline(trailPts, {
-          color: "#10b981",
-          weight: 4.5,
-          opacity: 1,
-          lineCap: "round",
-          lineJoin: "round",
-        })
-      );
+      const completedSrc = map.getSource("completed-route") as maplibregl.GeoJSONSource | undefined;
+      completedSrc?.setData(lineGeoJson(trailPts));
     }
 
+    // Rebuild DOM markers cleanly
+    markersRef.current.forEach((m) => m.remove());
+    markersRef.current = [];
+
     // Origin Warehouse Hub pin
-    const hubIcon = L.divIcon({
-      className: "moduiq-hub-pin",
-      html: `<div style="display:flex;align-items:center;gap:5px;white-space:nowrap;transform:translate(-50%,-50%);">
-        <div style="width:14px;height:14px;border-radius:9999px;background:#0f172a;border:3px solid #f8fafc;box-shadow:0 3px 10px rgba(0,0,0,0.45);"></div>
-        <span style="padding:2px 7px;border-radius:6px;font-size:10px;font-weight:700;background:rgba(15,23,42,0.9);color:#e2e8f0;border:1px solid rgba(148,163,184,0.4);box-shadow:0 3px 10px rgba(0,0,0,0.35);">HUB</span>
-      </div>`,
-      iconSize: [0, 0],
-    });
-    push(L.marker(fullRoute[0]!, { icon: hubIcon }));
+    const hubEl = document.createElement("div");
+    hubEl.innerHTML = `<div style="display:flex;align-items:center;gap:5px;white-space:nowrap;">
+      <div style="width:14px;height:14px;border-radius:9999px;background:#0f172a;border:3px solid #f8fafc;box-shadow:0 3px 10px rgba(0,0,0,0.45);"></div>
+      <span style="padding:2px 7px;border-radius:6px;font-size:10px;font-weight:700;background:rgba(15,23,42,0.9);color:#e2e8f0;border:1px solid rgba(148,163,184,0.4);box-shadow:0 3px 10px rgba(0,0,0,0.35);">HUB</span>
+    </div>`;
+    markersRef.current.push(
+      new maplibregl.Marker({ element: hubEl, anchor: "center" })
+        .setLngLat([fullRoute[0]![1], fullRoute[0]![0]])
+        .addTo(map)
+    );
 
     // Destination Drop-Off pulsing beacon pin
-    const destIcon = L.divIcon({
-      className: "moduiq-dest-pin",
-      html: `<div style="position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">
-        <div style="padding:3px 9px;border-radius:9999px;font-size:10px;font-weight:700;letter-spacing:0.03em;background:#059669;color:#ffffff;border:1.5px solid #ecfdf5;box-shadow:0 6px 18px rgba(0,0,0,0.45);margin-bottom:4px;white-space:nowrap;">DROP-OFF</div>
-        <div style="position:relative;width:22px;height:22px;display:flex;align-items:center;justify-content:center;">
-          <span style="position:absolute;inset:0;border-radius:9999px;background:rgba(16,185,129,0.45);animation:miq-pulse 1.8s ease-out infinite;"></span>
-          <span style="position:relative;width:14px;height:14px;border-radius:9999px;background:#10b981;border:2.5px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.4);"></span>
-        </div>
-      </div>`,
-      iconSize: [0, 0],
-    });
-    push(L.marker(fullRoute[fullRoute.length - 1]!, { icon: destIcon }));
+    const destEl = document.createElement("div");
+    destEl.innerHTML = `<div style="position:relative;display:flex;flex-direction:column;align-items:center;">
+      <div style="padding:3px 9px;border-radius:9999px;font-size:10px;font-weight:700;letter-spacing:0.03em;background:#059669;color:#ffffff;border:1.5px solid #ecfdf5;box-shadow:0 6px 18px rgba(0,0,0,0.45);margin-bottom:4px;white-space:nowrap;">DROP-OFF</div>
+      <div style="position:relative;width:22px;height:22px;display:flex;align-items:center;justify-content:center;">
+        <span style="position:absolute;inset:0;border-radius:9999px;background:rgba(16,185,129,0.45);animation:miq-pulse 1.8s ease-out infinite;"></span>
+        <span style="position:relative;width:14px;height:14px;border-radius:9999px;background:#10b981;border:2.5px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.4);"></span>
+      </div>
+    </div>`;
+    const lastPt = fullRoute[fullRoute.length - 1]!;
+    markersRef.current.push(
+      new maplibregl.Marker({ element: destEl, anchor: "bottom" })
+        .setLngLat([lastPt[1], lastPt[0]])
+        .addTo(map)
+    );
 
     // Vehicle markers
     const listToRender: FleetMapOrder[] =
@@ -345,23 +440,16 @@ export function FleetMap({
       const isSelected = selectedOrder?.id === v.id;
       const heading = v.heading ?? 40;
 
+      const el = document.createElement("div");
+      el.style.cursor = "pointer";
       if (isSelected) {
-        // Rich Amazon-style live delivery truck icon with pulsing ring + compact pill
-        const truckIcon = L.divIcon({
-          className: "moduiq-truck-pin",
-          html: `<div style="position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-58%);cursor:pointer;">
-            <div style="margin-bottom:4px;padding:3px 9px;border-radius:9999px;font-size:11px;font-weight:700;background:rgba(15,23,42,0.92);color:#f8fafc;border:1px solid rgba(56,189,248,0.65);box-shadow:0 6px 20px rgba(0,0,0,0.45);white-space:nowrap;">
-              ${code} · <span style="color:#38bdf8;">${v.speed_kmh ?? 0} km/h</span>
-            </div>
-            ${getVehicleMarkup(activeVehicleIcon, heading)}
-          </div>`,
-          iconSize: [0, 0],
-        });
-        push(
-          L.marker([lat, lng], { icon: truckIcon, zIndexOffset: 1000 }).on("click", () => {
-            if (onSelectOrder && !v.id.startsWith("__preview_")) onSelectOrder(v.id);
-          })
-        );
+        el.style.zIndex = "10";
+        el.innerHTML = `<div style="position:relative;display:flex;flex-direction:column;align-items:center;">
+          <div style="margin-bottom:4px;padding:3px 9px;border-radius:9999px;font-size:11px;font-weight:700;background:rgba(15,23,42,0.92);color:#f8fafc;border:1px solid rgba(56,189,248,0.65);box-shadow:0 6px 20px rgba(0,0,0,0.45);white-space:nowrap;">
+            ${code} · <span style="color:#38bdf8;">${v.speed_kmh ?? 0} km/h</span>
+          </div>
+          ${getVehicleMarkup(activeVehicleIcon, heading)}
+        </div>`;
       } else {
         const vType: VehicleIconType =
           v.vehicle_type && VEHICLE_OPTIONS.some((o) => o.key === v.vehicle_type)
@@ -380,46 +468,62 @@ export function FleetMap({
                 vType === "truck" ? 48 : vType === "van" ? 44 : 40
               }px;width:auto;display:block;pointer-events:none;transform:rotate(${heading}deg);transition:transform 0.5s ease;filter:drop-shadow(0 6px 8px rgba(0,0,0,0.5));opacity:0.95;" />`;
 
-        const dotIcon = L.divIcon({
-          className: "moduiq-fleet-pin",
-          html: `<div style="position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-55%);cursor:pointer;">
-            <div style="margin-bottom:2px;padding:2px 7px;border-radius:9999px;font-size:10px;font-weight:600;background:rgba(15,23,42,0.88);color:#e2e8f0;border:1px solid ${
-              v.status === "delivered" ? "#10b981" : "rgba(148,163,184,0.45)"
-            };box-shadow:0 3px 10px rgba(0,0,0,0.4);white-space:nowrap;">${code}</div>
-            ${smallMarkup}
-          </div>`,
-          iconSize: [0, 0],
-        });
-        push(
-          L.marker([lat, lng], { icon: dotIcon }).on("click", () => {
-            if (onSelectOrder && !v.id.startsWith("__preview_")) onSelectOrder(v.id);
-          })
-        );
+        el.innerHTML = `<div style="position:relative;display:flex;flex-direction:column;align-items:center;">
+          <div style="margin-bottom:2px;padding:2px 7px;border-radius:9999px;font-size:10px;font-weight:600;background:rgba(15,23,42,0.88);color:#e2e8f0;border:1px solid ${
+            v.status === "delivered" ? "#10b981" : "rgba(148,163,184,0.45)"
+          };box-shadow:0 3px 10px rgba(0,0,0,0.4);white-space:nowrap;">${code}</div>
+          ${smallMarkup}
+        </div>`;
       }
+
+      el.addEventListener("click", () => {
+        if (onSelectOrder && !v.id.startsWith("__preview_")) {
+          onSelectOrder(v.id);
+        }
+      });
+
+      markersRef.current.push(
+        new maplibregl.Marker({ element: el, anchor: "center" })
+          .setLngLat([lng, lat])
+          .addTo(map)
+      );
     }
 
     // Smart auto-fit to show the full road-snapped route on first view of a vehicle
     if (selectedOrder && fittedIdRef.current !== selectedOrder.id) {
-      const bounds = L.latLngBounds(fullRoute);
-      bounds.extend([activeLat, activeLng]);
-      map.fitBounds(bounds, { padding: [52, 52], maxZoom: 13 });
+      const bounds = new maplibregl.LngLatBounds();
+      for (const pt of fullRoute) {
+        bounds.extend([pt[1], pt[0]]);
+      }
+      bounds.extend([activeLng, activeLat]);
+      map.fitBounds(bounds, { padding: 52, maxZoom: 13, duration: 600 });
       fittedIdRef.current = selectedOrder.id;
     }
-  }, [orders, selectedOrder, onSelectOrder, pings, roadCoords, baseCorridor, activeLat, activeLng, activeVehicleIcon]);
+  }, [
+    orders,
+    selectedOrder,
+    onSelectOrder,
+    pings,
+    roadCoords,
+    baseCorridor,
+    activeLat,
+    activeLng,
+    activeVehicleIcon,
+    styleTick,
+  ]);
 
   return (
     <div
       className={`relative ${heightClass} w-full overflow-hidden rounded-xl border border-border bg-slate-950 shadow-sm`}
     >
       <style>{`
-        .map-tiles-dark { filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%); }
         @keyframes miq-pulse {
           0% { transform: scale(0.75); opacity: 0.9; }
           100% { transform: scale(1.9); opacity: 0; }
         }
       `}</style>
       <div ref={containerRef} className="z-0 h-full w-full" />
-      <div className="absolute top-3 right-3 z-[400] inline-flex rounded-lg border border-white/15 bg-slate-950/80 p-1 text-[11px] text-slate-200 shadow-lg backdrop-blur-md">
+      <div className="absolute top-3 right-3 z-20 inline-flex rounded-lg border border-white/15 bg-slate-950/80 p-1 text-[11px] text-slate-200 shadow-lg backdrop-blur-md">
         {(["satellite", "street", "dark"] as MapTheme[]).map((mode) => (
           <button
             key={mode}

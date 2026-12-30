@@ -517,3 +517,249 @@ fn select_active_tenant(
     }
     Ok(memberships.first().map(|m| m.tenant_id))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct GoogleOAuthRequest {
+    pub code: String,
+    pub redirect_uri: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GoogleTokenResponse {
+    access_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GoogleUserInfo {
+    email: Option<String>,
+    email_verified: Option<bool>,
+    name: Option<String>,
+}
+
+pub async fn oauth_google(
+    State(state): State<AppState>,
+    client: ClientIp,
+    Json(req): Json<GoogleOAuthRequest>,
+) -> Result<Json<AuthTokenResponse>, AppError> {
+    let code = req.code.trim();
+    let redirect_uri = req.redirect_uri.trim();
+    if code.is_empty() || redirect_uri.is_empty() {
+        return Err(AppError::bad_request("Missing OAuth code or redirect URI."));
+    }
+
+    if !state
+        .auth_rate_limiter
+        .allow_login(&state.auth_pool, client.0, "oauth:google")
+        .await?
+    {
+        return Err(AppError::too_many_requests(
+            "Too many sign-in attempts. Try again later.",
+        ));
+    }
+
+    let client_id = std::env::var("GOOGLE_CLIENT_ID")
+        .or_else(|_| std::env::var("NEXT_PUBLIC_GOOGLE_CLIENT_ID"))
+        .unwrap_or_default();
+    let client_secret = std::env::var("GOOGLE_CLIENT_SECRET").unwrap_or_default();
+
+    if client_id.trim().is_empty() || client_secret.trim().is_empty() {
+        return Err(AppError::bad_request(
+            "Google OAuth is not configured on the server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to C:\\ModuIQ\\.env and restart moduiq-api.",
+        ));
+    }
+
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|_| AppError::internal())?;
+
+    let token_resp = http
+        .post("https://oauth2.googleapis.com/token")
+        .form(&[
+            ("code", code),
+            ("client_id", client_id.trim()),
+            ("client_secret", client_secret.trim()),
+            ("redirect_uri", redirect_uri),
+            ("grant_type", "authorization_code"),
+        ])
+        .send()
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "google token exchange request failed");
+            AppError::bad_request("Failed to contact Google OAuth token endpoint.")
+        })?;
+
+    if !token_resp.status().is_success() {
+        let status = token_resp.status();
+        let body = token_resp.text().await.unwrap_or_default();
+        tracing::warn!(%status, %body, "google token exchange rejected");
+        return Err(AppError::bad_request(
+            "Google rejected the authorization code (it may be expired or already used). Please try Continue with Google again.",
+        ));
+    }
+
+    let tokens: GoogleTokenResponse = token_resp
+        .json()
+        .await
+        .map_err(|_| AppError::bad_request("Invalid token response from Google."))?;
+
+    let userinfo_resp = http
+        .get("https://openidconnect.googleapis.com/v1/userinfo")
+        .bearer_auth(&tokens.access_token)
+        .send()
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "google userinfo request failed");
+            AppError::bad_request("Failed to fetch Google account profile.")
+        })?;
+
+    if !userinfo_resp.status().is_success() {
+        return Err(AppError::bad_request(
+            "Google refused to return the signed-in user profile.",
+        ));
+    }
+
+    let profile: GoogleUserInfo = userinfo_resp
+        .json()
+        .await
+        .map_err(|_| AppError::bad_request("Invalid profile response from Google."))?;
+
+    let email = profile
+        .email
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    if email.is_empty() || !email.contains('@') {
+        return Err(AppError::bad_request(
+            "Google did not return a valid email address.",
+        ));
+    }
+    if !profile.email_verified.unwrap_or(false) {
+        return Err(AppError::bad_request(
+            "Your Google account email must be verified before signing in.",
+        ));
+    }
+
+    let full_name = profile
+        .name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            email
+                .split('@')
+                .next()
+                .unwrap_or("ModuIQ User")
+                .to_string()
+        });
+    let full_name: String = full_name.chars().take(120).collect();
+
+    let existing: Option<(Uuid, String, bool, String, Option<chrono::DateTime<Utc>>)> =
+        sqlx::query_as(
+            "SELECT id, password_hash, is_super_admin, status, email_verified_at \
+             FROM security.lookup_user_for_login($1::text::extensions.citext)",
+        )
+        .bind(&email)
+        .fetch_optional(&state.auth_pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+    let user_id = match existing {
+        Some((uid, _pw_hash, _is_super, _status, verified_at)) => {
+            if verified_at.is_none() {
+                let raw_tok = generate_opaque_token();
+                let tok_hash = hash_opaque_token(&raw_tok);
+                let exp = Utc::now() + Duration::minutes(10);
+                sqlx::query_scalar::<_, Uuid>(
+                    "SELECT security.create_email_verification_token($1, $2, $3)",
+                )
+                .bind(uid)
+                .bind(&tok_hash)
+                .bind(exp)
+                .fetch_one(&state.auth_pool)
+                .await
+                .map_err(map_sqlx_error)?;
+                sqlx::query_scalar::<_, Option<Uuid>>(
+                    "SELECT security.consume_email_verification($1)",
+                )
+                .bind(&tok_hash)
+                .fetch_one(&state.auth_pool)
+                .await
+                .map_err(map_sqlx_error)?;
+            }
+            uid
+        }
+        None => {
+            let random_pw = format!("oauth-{}-{}", generate_opaque_token(), Uuid::new_v4());
+            let password_hash =
+                tokio::task::spawn_blocking(move || hash_password(&random_pw))
+                    .await
+                    .map_err(|_| AppError::internal())?
+                    .map_err(|_| AppError::internal())?;
+
+            let created: Option<Uuid> = sqlx::query_scalar(
+                "SELECT security.register_user($1::text::extensions.citext, $2, $3)",
+            )
+            .bind(&email)
+            .bind(&password_hash)
+            .bind(&full_name)
+            .fetch_one(&state.auth_pool)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            let uid = created.ok_or_else(AppError::internal)?;
+
+            // Auto-verify because Google already verified email ownership.
+            let raw_tok = generate_opaque_token();
+            let tok_hash = hash_opaque_token(&raw_tok);
+            let exp = Utc::now() + Duration::minutes(10);
+            sqlx::query_scalar::<_, Uuid>(
+                "SELECT security.create_email_verification_token($1, $2, $3)",
+            )
+            .bind(uid)
+            .bind(&tok_hash)
+            .bind(exp)
+            .fetch_one(&state.auth_pool)
+            .await
+            .map_err(map_sqlx_error)?;
+            sqlx::query_scalar::<_, Option<Uuid>>(
+                "SELECT security.consume_email_verification($1)",
+            )
+            .bind(&tok_hash)
+            .fetch_one(&state.auth_pool)
+            .await
+            .map_err(map_sqlx_error)?;
+
+            uid
+        }
+    };
+
+    let memberships = list_memberships(&state, user_id).await?;
+    let active_tenant_id = select_active_tenant(&memberships, None)?;
+
+    let family_id = Uuid::new_v4();
+    let refresh_token = generate_opaque_token();
+    let refresh_hash = hash_opaque_token(&refresh_token);
+    let refresh_exp = Utc::now() + Duration::days(REFRESH_TOKEN_TTL_DAYS);
+
+    sqlx::query_scalar::<_, Uuid>("SELECT security.issue_refresh_token($1, $2, $3, $4)")
+        .bind(user_id)
+        .bind(family_id)
+        .bind(&refresh_hash)
+        .bind(refresh_exp)
+        .fetch_one(&state.auth_pool)
+        .await
+        .map_err(map_sqlx_error)?;
+
+    let access_token = mint_access_token(&state.jwt_secret, user_id, active_tenant_id)
+        .map_err(|_| AppError::internal())?;
+
+    Ok(Json(AuthTokenResponse {
+        access_token,
+        refresh_token,
+        token_type: "Bearer",
+        expires_in: ACCESS_TOKEN_TTL_MINUTES * 60,
+        user_id,
+        active_tenant_id,
+        memberships,
+    }))
+}

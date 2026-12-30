@@ -28,6 +28,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   connectPaymentGateway,
   createPaymentLink,
   disconnectPaymentGateway,
@@ -530,31 +537,35 @@ export default function PaymentsPage() {
             <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1">
                 <Label>Gateway</Label>
-                <select
-                  value={provider}
-                  onChange={(e) => setProvider(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2 text-xs"
-                >
-                  {PROVIDERS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                <Select value={provider} onValueChange={(v) => v && setProvider(String(v))}>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue>
+                      {PROVIDERS.find((p) => p.id === provider)?.name ?? provider}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PROVIDERS.map((p) => (
+                      <SelectItem key={p.id} value={p.id} className="text-xs">
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <Label>Currency</Label>
-                <select
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2 text-xs"
-                >
-                  <option value="AED">AED</option>
-                  <option value="INR">INR</option>
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                  <option value="SAR">SAR</option>
-                </select>
+                <Select value={currency} onValueChange={(v) => v && setCurrency(String(v))}>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="AED" className="text-xs">AED</SelectItem>
+                    <SelectItem value="INR" className="text-xs">INR</SelectItem>
+                    <SelectItem value="USD" className="text-xs">USD</SelectItem>
+                    <SelectItem value="EUR" className="text-xs">EUR</SelectItem>
+                    <SelectItem value="SAR" className="text-xs">SAR</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <Label>Amount</Label>

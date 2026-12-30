@@ -22,6 +22,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   listFulfillmentOrders,
   listOrderPings,
   seedSampleOperations,
@@ -448,30 +455,36 @@ export default function FleetDispatchPage() {
                   </span>
                 </div>
                 <div className="flex items-center gap-3 text-[11px]">
-                  <label className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <div className="inline-flex items-center gap-1.5 text-muted-foreground">
                     <span>Vehicle:</span>
-                    <select
+                    <Select
                       value={activeOrder.vehicle_type || "truck"}
-                      onChange={(e) =>
-                        vehicleTypeMutation.mutate({
-                          id: activeOrder.id,
-                          vehicle_type: e.target.value as
-                            | "car"
-                            | "van"
-                            | "truck"
-                            | "bike"
-                            | "arrow",
-                        })
-                      }
-                      className="h-7 rounded-lg border border-input bg-card px-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      onValueChange={(v) => {
+                        if (v) {
+                          vehicleTypeMutation.mutate({
+                            id: activeOrder.id,
+                            vehicle_type: v as
+                              | "car"
+                              | "van"
+                              | "truck"
+                              | "bike"
+                              | "arrow",
+                          });
+                        }
+                      }}
                     >
-                      <option value="car">Car</option>
-                      <option value="van">Van</option>
-                      <option value="truck">Truck</option>
-                      <option value="bike">Bike</option>
-                      <option value="arrow">Arrow</option>
-                    </select>
-                  </label>
+                      <SelectTrigger className="h-7 w-24 rounded-lg text-xs font-medium text-foreground">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="car">Car</SelectItem>
+                        <SelectItem value="van">Van</SelectItem>
+                        <SelectItem value="truck">Truck</SelectItem>
+                        <SelectItem value="bike">Bike</SelectItem>
+                        <SelectItem value="arrow">Arrow</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                   <span className="inline-flex items-center gap-1 text-primary">
                     <Gauge className="size-3.5" /> {activeOrder.speed_kmh ?? 0} km/h
                   </span>

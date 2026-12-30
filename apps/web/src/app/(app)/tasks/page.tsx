@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +25,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
@@ -437,52 +445,60 @@ export default function TasksPage() {
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <Label htmlFor="task-priority" className="text-xs">
                     Priority
                   </Label>
-                  <select
-                    id="task-priority"
+                  <Select
                     value={priority}
-                    onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                    className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                    onValueChange={(v) => v && setPriority(v as TaskPriority)}
                   >
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                    <option value="urgent">Urgent</option>
-                  </select>
+                    <SelectTrigger id="task-priority" className="h-9 w-full rounded-lg bg-background text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="low" className="text-xs">Low</SelectItem>
+                      <SelectItem value="medium" className="text-xs">Medium</SelectItem>
+                      <SelectItem value="high" className="text-xs">High</SelectItem>
+                      <SelectItem value="urgent" className="text-xs">Urgent</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <Label htmlFor="task-due" className="text-xs">
                     Due date
                   </Label>
-                  <Input
+                  <DatePicker
                     id="task-due"
-                    type="date"
                     value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
+                    placeholder="Pick due date"
+                    onChange={setDueDate}
                   />
                 </div>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="task-lead" className="text-xs">
                   Linked lead (optional)
                 </Label>
-                <select
-                  id="task-lead"
-                  value={leadId}
-                  onChange={(e) => setLeadId(e.target.value)}
-                  className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                <Select
+                  value={leadId || "__none__"}
+                  onValueChange={(v) => setLeadId(v === "__none__" || !v ? "" : String(v))}
                 >
-                  <option value="">No linked lead</option>
-                  {(leadsQuery.data ?? []).map((lead) => (
-                    <option key={lead.id} value={lead.id}>
-                      {lead.full_name}
-                      {lead.company_name ? ` — ${lead.company_name}` : ""}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="task-lead" className="h-9 w-full rounded-lg bg-background text-xs">
+                    <SelectValue placeholder="No linked lead" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__" className="text-xs">
+                      No linked lead
+                    </SelectItem>
+                    {(leadsQuery.data ?? []).map((lead) => (
+                      <SelectItem key={lead.id} value={lead.id} className="text-xs">
+                        {lead.full_name}
+                        {lead.company_name ? ` — ${lead.company_name}` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="task-desc" className="text-xs">

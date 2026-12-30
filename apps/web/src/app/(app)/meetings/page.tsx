@@ -9,6 +9,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { createMeetingLink, deleteMeetingLink, listMeetingLinks } from "@/lib/api-client";
 
 export default function MeetingsPage() {
@@ -160,28 +167,30 @@ export default function MeetingsPage() {
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1.5">
                 <Label>Duration</Label>
-                <select
-                  value={duration}
-                  onChange={(e) => setDuration(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
-                >
-                  <option value="15">15 min</option>
-                  <option value="30">30 min</option>
-                  <option value="45">45 min</option>
-                  <option value="60">60 min</option>
-                </select>
+                <Select value={duration} onValueChange={(v) => v && setDuration(String(v))}>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="15" className="text-xs">15 min</SelectItem>
+                    <SelectItem value="30" className="text-xs">30 min</SelectItem>
+                    <SelectItem value="45" className="text-xs">45 min</SelectItem>
+                    <SelectItem value="60" className="text-xs">60 min</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1.5">
                 <Label>Location</Label>
-                <select
-                  value={loc}
-                  onChange={(e) => setLoc(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
-                >
-                  <option value="video">Video call</option>
-                  <option value="phone">Phone call</option>
-                  <option value="in_person">In person</option>
-                </select>
+                <Select value={loc} onValueChange={(v) => v && setLoc(String(v))}>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="video" className="text-xs">Video call</SelectItem>
+                    <SelectItem value="phone" className="text-xs">Phone call</SelectItem>
+                    <SelectItem value="in_person" className="text-xs">In person</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
           </div>

@@ -1,0 +1,626 @@
+export type ConnectorCategory =
+  | "All"
+  | "Messaging"
+  | "Ads & Analytics"
+  | "CRM & Support"
+  | "Payments"
+  | "Data & Automation"
+  | "Productivity";
+
+export interface ConnectorDef {
+  id: string;
+  label: string;
+  category: Exclude<ConnectorCategory, "All">;
+  protocol: "MCP" | "API";
+  zeroConfigOAuth?: boolean;
+  defaultUrl: string;
+  desc: string;
+  docsUrl: string;
+  tokenUrl?: string;
+  tokenButtonLabel?: string;
+  authHint: string;
+  steps: string[];
+  internalHref?: string;
+}
+
+export const CONNECTORS_CATALOG: ConnectorDef[] = [
+  // Messaging
+  {
+    id: "whatsapp_mcp",
+    label: "WhatsApp Business",
+    category: "Messaging",
+    protocol: "API",
+    defaultUrl: "http://127.0.0.1:8090/api/whatsapp",
+    desc: "Two-way Cloud API inbox, templates & webhooks",
+    docsUrl: "https://developers.facebook.com/docs/whatsapp/cloud-api",
+    authHint: "Permanent Access Token + Phone Number ID from Meta Developers.",
+    steps: [
+      "Create an app at Meta Developers and add the WhatsApp product.",
+      "Copy your Phone Number ID and Permanent Access Token.",
+      "Or use the built-in WhatsApp Inbox (/inbox) to test immediately in Sandbox Mode.",
+    ],
+    internalHref: "/inbox",
+  },
+  {
+    id: "slack",
+    label: "Slack",
+    category: "Messaging",
+    protocol: "MCP",
+    defaultUrl: "https://mcp.slack.com/mcp",
+    desc: "Real-time deal alerts & team approvals",
+    docsUrl: "https://api.slack.com/docs",
+    tokenUrl: "https://api.slack.com/apps",
+    tokenButtonLabel: "Open Slack Apps",
+    authHint: "Slack Bot / OAuth Bearer token with chat & channels scopes.",
+    steps: [
+      "Create a Slack app and authorize the required workspace scopes.",
+      "Run Test Handshake to verify OAuth / MCP discovery.",
+      "Paste your Bearer token if required, then Save & Connect.",
+    ],
+  },
+  {
+    id: "gmail",
+    label: "Gmail",
+    category: "Messaging",
+    protocol: "MCP",
+    defaultUrl: "https://gmailmcp.googleapis.com/mcp/v1",
+    desc: "Email threads, search & follow-up drafts",
+    docsUrl: "https://developers.google.com/gmail/api",
+    tokenUrl: "https://console.cloud.google.com/apis/credentials",
+    tokenButtonLabel: "Open Google Cloud Credentials",
+    authHint: "Google OAuth 2.0 Bearer token with gmail.readonly / send scopes.",
+    steps: [
+      "Enable Gmail API in Google Cloud Console.",
+      "Generate an OAuth access token for your workspace account.",
+      "Test the MCP handshake and save the connection.",
+    ],
+  },
+  {
+    id: "twilio",
+    label: "Twilio / VoIP",
+    category: "Messaging",
+    protocol: "API",
+    defaultUrl: "https://api.twilio.com/2010-04-01",
+    desc: "Voice calls, SMS, SIP trunk & recordings",
+    docsUrl: "https://www.twilio.com/docs",
+    authHint: "Twilio Account SID & Auth Token from the Twilio Console.",
+    steps: [
+      "Sign in to Twilio Console and copy your Account SID and Auth Token.",
+      "Configure your SIP trunk or phone number webhook.",
+      "Save the connection to enable voice/SMS logging.",
+    ],
+  },
+
+  // Ads & Analytics
+  {
+    id: "meta_ads",
+    label: "Meta Ads",
+    category: "Ads & Analytics",
+    protocol: "API",
+    defaultUrl: "https://graph.facebook.com/v21.0",
+    desc: "Facebook & Instagram lead ads and ROAS",
+    docsUrl: "https://developers.facebook.com/docs/marketing-apis",
+    authHint: "Meta System User token with ads_read and leads_retrieval scopes.",
+    steps: [
+      "Open Meta Business Manager → System Users and generate a token.",
+      "Grant ads_read permission on the target Ad Account.",
+      "Save the endpoint and token to sync campaign spend and leads.",
+    ],
+  },
+  {
+    id: "google_ads",
+    label: "Google Ads",
+    category: "Ads & Analytics",
+    protocol: "API",
+    defaultUrl: "https://googleads.googleapis.com/v18",
+    desc: "Search campaigns, keywords & CPC spend",
+    docsUrl: "https://developers.google.com/google-ads/api/docs/start",
+    authHint: "Google Ads Developer Token + OAuth Bearer token.",
+    steps: [
+      "Enable the Google Ads API in Google Cloud Console.",
+      "Obtain your Developer Token and Customer ID.",
+      "Save your credentials to track campaign ROI in Ads & ROI.",
+    ],
+  },
+  {
+    id: "google_analytics",
+    label: "Google Analytics (GA4)",
+    category: "Ads & Analytics",
+    protocol: "API",
+    defaultUrl: "https://analyticsdata.googleapis.com/v1beta",
+    desc: "Sessions, traffic channels & conversions",
+    docsUrl: "https://developers.google.com/analytics/devguides/reporting/data/v1",
+    authHint: "GA4 OAuth token or Service Account with Viewer access.",
+    steps: [
+      "Enable Google Analytics Data API in Google Cloud Console.",
+      "Add your GA4 Property ID to grant read access.",
+      "Save to pull live sessions and channel attribution into /seo.",
+    ],
+  },
+  {
+    id: "google_search_console",
+    label: "Search Console",
+    category: "Ads & Analytics",
+    protocol: "API",
+    defaultUrl: "https://searchconsole.googleapis.com/webmasters/v3",
+    desc: "Queries, impressions, CTR & rankings",
+    docsUrl: "https://developers.google.com/webmaster-tools",
+    authHint: "OAuth token with webmasters.readonly scope.",
+    steps: [
+      "Verify your domain in Google Search Console.",
+      "Enable Search Console API in Google Cloud Console.",
+      "Connect to sync live keyword clicks, impressions, and rank positions.",
+    ],
+  },
+  {
+    id: "tiktok_ads",
+    label: "TikTok Ads",
+    category: "Ads & Analytics",
+    protocol: "API",
+    defaultUrl: "https://business-api.tiktok.com/open_api/v1.3",
+    desc: "Lead gen forms & campaign metrics",
+    docsUrl: "https://business-api.tiktok.com/portal/docs",
+    authHint: "TikTok Marketing API Access Token.",
+    steps: [
+      "Register an app in TikTok for Business Developers.",
+      "Generate an advertiser Access Token.",
+      "Save credentials to attribute TikTok lead campaigns.",
+    ],
+  },
+  {
+    id: "linkedin_ads",
+    label: "LinkedIn Ads",
+    category: "Ads & Analytics",
+    protocol: "API",
+    defaultUrl: "https://api.linkedin.com/rest",
+    desc: "B2B sponsored content & lead attribution",
+    docsUrl: "https://learn.microsoft.com/en-us/linkedin/marketing/",
+    authHint: "LinkedIn OAuth token with r_ads & r_marketing_leadgen_automation.",
+    steps: [
+      "Create an app in LinkedIn Developers and request Marketing API access.",
+      "Generate an OAuth Bearer token for your ad account.",
+      "Connect to track B2B lead gen forms and spend.",
+    ],
+  },
+  {
+    id: "snapchat_ads",
+    label: "Snapchat Ads",
+    category: "Ads & Analytics",
+    protocol: "API",
+    defaultUrl: "https://adsapi.snapchat.com/v1",
+    desc: "GCC campaign reach & swipe-up spend",
+    docsUrl: "https://marketingapi.snapchat.com/docs",
+    authHint: "Snapchat Marketing API OAuth token.",
+    steps: [
+      "Open Snapchat Business Manager → API Apps.",
+      "Generate an OAuth token with snapchat-marketing-api scope.",
+      "Save credentials to track GCC ad performance.",
+    ],
+  },
+
+  // CRM & Support
+  {
+    id: "hubspot",
+    label: "HubSpot",
+    category: "CRM & Support",
+    protocol: "MCP",
+    defaultUrl: "https://mcp.hubspot.com",
+    desc: "Sync contacts, companies & deal pipelines",
+    docsUrl: "https://developers.hubspot.com/docs/api/overview",
+    tokenUrl: "https://app.hubspot.com/settings/private-apps",
+    tokenButtonLabel: "Open HubSpot Private Apps",
+    authHint: "HubSpot Private App Bearer token or OAuth.",
+    steps: [
+      "Create a Private App in HubSpot Settings → Integrations.",
+      "Run Test Handshake to inspect available MCP tools.",
+      "Save & Connect to sync records continuously.",
+    ],
+  },
+  {
+    id: "salesforce",
+    label: "Salesforce",
+    category: "CRM & Support",
+    protocol: "MCP",
+    defaultUrl: "https://api.salesforce.com/platform/mcp/v1/platform/headless",
+    desc: "Enterprise accounts, leads & cases",
+    docsUrl: "https://developer.salesforce.com/docs",
+    tokenUrl: "https://login.salesforce.com",
+    tokenButtonLabel: "Open Salesforce Setup",
+    authHint: "Salesforce Connected App OAuth Bearer token.",
+    steps: [
+      "Create a Connected App in Salesforce Setup.",
+      "Generate a session / OAuth access token.",
+      "Test the MCP endpoint and save your connection.",
+    ],
+  },
+  {
+    id: "zoho",
+    label: "Zoho CRM",
+    category: "CRM & Support",
+    protocol: "API",
+    defaultUrl: "https://www.zohoapis.com/crm/v6",
+    desc: "Regional Zoho leads & deals sync",
+    docsUrl: "https://www.zoho.com/crm/developer/docs/api/v6/",
+    authHint: "Zoho OAuth token matching your region (com / ae / in / eu).",
+    steps: [
+      "Register a Self Client in Zoho API Console.",
+      "Adjust the endpoint region if you use .ae, .in, or .eu.",
+      "Paste your token and click Save & Connect.",
+    ],
+  },
+  {
+    id: "pipedrive",
+    label: "Pipedrive",
+    category: "CRM & Support",
+    protocol: "API",
+    defaultUrl: "https://api.pipedrive.com/v1",
+    desc: "Sales pipelines, stages & activities",
+    docsUrl: "https://developers.pipedrive.com/docs/api/v1",
+    authHint: "Pipedrive Personal API token from Settings → Personal preferences.",
+    steps: [
+      "Copy your API token from Pipedrive Personal Preferences.",
+      "Paste it below and save the connection.",
+    ],
+  },
+  {
+    id: "freshdesk",
+    label: "Freshdesk",
+    category: "CRM & Support",
+    protocol: "API",
+    defaultUrl: "https://domain.freshdesk.com/api/v2",
+    desc: "Support tickets, SLAs & replies",
+    docsUrl: "https://developers.freshdesk.com/api/",
+    authHint: "Freshdesk API key from Profile Settings.",
+    steps: [
+      "Replace 'domain' in the URL with your Freshdesk subdomain.",
+      "Paste your API key and save.",
+    ],
+  },
+  {
+    id: "zendesk",
+    label: "Zendesk",
+    category: "CRM & Support",
+    protocol: "API",
+    defaultUrl: "https://subdomain.zendesk.com/api/v2",
+    desc: "Omnichannel helpdesk & escalations",
+    docsUrl: "https://developer.zendesk.com/api-reference/",
+    authHint: "Zendesk API token from Admin Center → Apps and integrations.",
+    steps: [
+      "Replace 'subdomain' with your Zendesk workspace domain.",
+      "Paste your API token and save.",
+    ],
+  },
+
+  // Payments
+  {
+    id: "stripe",
+    label: "Stripe",
+    category: "Payments",
+    protocol: "MCP",
+    defaultUrl: "https://mcp.stripe.com",
+    desc: "Payment links, invoices, refunds & MRR",
+    docsUrl: "https://docs.stripe.com/mcp",
+    tokenUrl: "https://dashboard.stripe.com/apikeys",
+    tokenButtonLabel: "Create Stripe Restricted Key",
+    authHint: "Stripe Restricted API key (`rk_live_...` or `rk_test_...`).",
+    steps: [
+      "Create a Restricted Key in Stripe Dashboard → Developers → API keys.",
+      "Run Test Handshake to discover available Stripe MCP tools.",
+      "Save & Connect.",
+    ],
+  },
+  {
+    id: "shopify",
+    label: "Shopify",
+    category: "Payments",
+    protocol: "MCP",
+    defaultUrl: "https://setup.shopify.com/mcp",
+    desc: "Orders, customers & checkouts",
+    docsUrl: "https://shopify.dev/docs/apps/build/devmcp",
+    tokenUrl: "https://partners.shopify.com",
+    tokenButtonLabel: "Open Shopify Partners",
+    authHint: "Shopify Admin API access token or MCP endpoint.",
+    steps: [
+      "Verify your Shopify MCP server URL.",
+      "Test the handshake and save the connection.",
+    ],
+  },
+  {
+    id: "cashfree",
+    label: "Cashfree",
+    category: "Payments",
+    protocol: "API",
+    defaultUrl: "https://api.cashfree.com/pg",
+    desc: "UPI, cards & payment settlements",
+    docsUrl: "https://docs.cashfree.com/",
+    authHint: "Cashfree App ID / Secret Key from Merchant Dashboard.",
+    steps: [
+      "Copy your credentials from Cashfree Developers.",
+      "Save the connection to track orders and settlements.",
+    ],
+  },
+  {
+    id: "razorpay",
+    label: "Razorpay",
+    category: "Payments",
+    protocol: "API",
+    defaultUrl: "https://api.razorpay.com/v1",
+    desc: "Checkouts, links & webhook events",
+    docsUrl: "https://razorpay.com/docs/api/",
+    authHint: "Razorpay Key ID / Key Secret from Dashboard → Settings → API Keys.",
+    steps: [
+      "Generate an API key pair in Razorpay Dashboard.",
+      "Save credentials securely here.",
+    ],
+  },
+  {
+    id: "woocommerce",
+    label: "WooCommerce",
+    category: "Payments",
+    protocol: "API",
+    defaultUrl: "https://yourstore.com/wp-json/wc/v3",
+    desc: "Storefront orders & customer sync",
+    docsUrl: "https://woocommerce.github.io/woocommerce-rest-api-docs/",
+    authHint: "WooCommerce REST Consumer Key & Secret.",
+    steps: [
+      "Replace 'yourstore.com' with your WordPress store domain.",
+      "Create a REST API key under WooCommerce → Settings → Advanced.",
+    ],
+  },
+
+  // Data & Automation
+  {
+    id: "mongodb_atlas",
+    label: "MongoDB Atlas",
+    category: "Data & Automation",
+    protocol: "API",
+    defaultUrl: "https://cloud.mongodb.com/api/atlas/v2",
+    desc: "Logs, transcripts & Vector RAG",
+    docsUrl: "https://www.mongodb.com/docs/atlas/api/",
+    authHint: "MongoDB Atlas API Key (or use built-in /knowledge Vector RAG).",
+    steps: [
+      "ModuIQ already connects to your MongoDB Atlas cluster via services/mongo-events.",
+      "Open Knowledge Base (/knowledge) to upload PDFs for Vector RAG.",
+    ],
+    internalHref: "/knowledge",
+  },
+  {
+    id: "supabase",
+    label: "Supabase",
+    category: "Data & Automation",
+    protocol: "MCP",
+    zeroConfigOAuth: true,
+    defaultUrl: "https://mcp.supabase.com/mcp",
+    desc: "Postgres tables, RLS & schema tools",
+    docsUrl: "https://supabase.com/docs/guides/getting-started/mcp",
+    authHint: "Supabase Personal Access Token (`sbp_...`).",
+    steps: [
+      "Generate a Personal Access Token in Supabase Account → Access Tokens.",
+      "Run Test Handshake to verify the Supabase MCP server.",
+      "Save & Connect.",
+    ],
+  },
+  {
+    id: "zapier",
+    label: "Zapier",
+    category: "Data & Automation",
+    protocol: "MCP",
+    zeroConfigOAuth: true,
+    defaultUrl: "https://mcp.zapier.com/api/v1/connect",
+    desc: "Automate 7,000+ connected apps",
+    docsUrl: "https://zapier.com/mcp",
+    authHint: "Your personal Zapier MCP endpoint URL from zapier.com/mcp.",
+    steps: [
+      "Visit zapier.com/mcp and generate your MCP Server URL.",
+      "Paste it above and click Test Handshake.",
+      "Save & Connect.",
+    ],
+  },
+  {
+    id: "airtable",
+    label: "Airtable",
+    category: "Data & Automation",
+    protocol: "MCP",
+    defaultUrl: "https://mcp.airtable.com/mcp",
+    desc: "Operational bases & structured records",
+    docsUrl: "https://airtable.com/developers/web/api/introduction",
+    tokenUrl: "https://airtable.com/create/tokens",
+    tokenButtonLabel: "Create Airtable Token",
+    authHint: "Airtable Personal Access Token (`pat...`).",
+    steps: [
+      "Create a Personal Access Token in Airtable Builder Hub.",
+      "Test the MCP handshake and save.",
+    ],
+  },
+  {
+    id: "github",
+    label: "GitHub",
+    category: "Data & Automation",
+    protocol: "MCP",
+    defaultUrl: "https://api.githubcopilot.com/mcp/",
+    desc: "Repos, issues, PRs & code workflows",
+    docsUrl: "https://github.com/github/github-mcp-server",
+    tokenUrl: "https://github.com/settings/personal-access-tokens/new",
+    tokenButtonLabel: "Create GitHub Token",
+    authHint: "GitHub Fine-Grained Personal Access Token (`ghp_...` / `github_pat_...`).",
+    steps: [
+      "Create a GitHub token with repo / issues permissions.",
+      "Run Test Handshake to verify live GitHub MCP tools.",
+      "Save & Connect.",
+    ],
+  },
+  {
+    id: "n8n",
+    label: "n8n Automation",
+    category: "Data & Automation",
+    protocol: "MCP",
+    defaultUrl: "https://n8n.yourdomain.com/mcp",
+    desc: "Self-hosted AI agent workflows",
+    docsUrl: "https://docs.n8n.io/",
+    authHint: "Your self-hosted n8n MCP trigger URL & optional Bearer token.",
+    steps: [
+      "Add an MCP Server Trigger node to your n8n workflow.",
+      "Replace the placeholder URL with your live HTTPS n8n endpoint.",
+      "Run Test Handshake to list exposed workflow tools.",
+    ],
+  },
+  {
+    id: "custom_mcp",
+    label: "Custom MCP Server",
+    category: "Data & Automation",
+    protocol: "MCP",
+    defaultUrl: "https://",
+    desc: "Any HTTPS Streamable HTTP MCP server",
+    docsUrl: "https://modelcontextprotocol.io/docs",
+    authHint: "Optional Bearer token if your MCP server requires authentication.",
+    steps: [
+      "Enter any HTTPS MCP server endpoint URL.",
+      "Click Test Handshake to run JSON-RPC initialize + tools/list.",
+      "Save & Connect to register it in your workspace.",
+    ],
+  },
+
+  // Productivity
+  {
+    id: "google_calendar",
+    label: "Google Calendar",
+    category: "Productivity",
+    protocol: "MCP",
+    defaultUrl: "https://calendarmcp.googleapis.com/mcp/v1",
+    desc: "Bookings, meetings & availability",
+    docsUrl: "https://developers.google.com/calendar/api",
+    tokenUrl: "https://console.cloud.google.com/apis/credentials",
+    tokenButtonLabel: "Open Google Cloud Credentials",
+    authHint: "Google OAuth 2.0 Bearer token with calendar scopes.",
+    steps: [
+      "Enable Google Calendar API in Google Cloud Console.",
+      "Generate an OAuth token and test the MCP handshake.",
+    ],
+  },
+  {
+    id: "google_drive",
+    label: "Google Drive",
+    category: "Productivity",
+    protocol: "MCP",
+    defaultUrl: "https://drivemcp.googleapis.com/mcp/v1",
+    desc: "Docs, PDFs & proposal files",
+    docsUrl: "https://developers.google.com/drive/api",
+    tokenUrl: "https://console.cloud.google.com/apis/credentials",
+    tokenButtonLabel: "Open Google Cloud Credentials",
+    authHint: "Google OAuth 2.0 Bearer token with drive.readonly scope.",
+    steps: [
+      "Enable Google Drive API in Google Cloud Console.",
+      "Test the handshake and save to sync files.",
+    ],
+  },
+  {
+    id: "notion",
+    label: "Notion",
+    category: "Productivity",
+    protocol: "MCP",
+    zeroConfigOAuth: true,
+    defaultUrl: "https://mcp.notion.com/mcp",
+    desc: "SOPs, wikis & team notes",
+    docsUrl: "https://developers.notion.com/docs/mcp",
+    authHint: "Notion Internal Integration token (`ntn_...` / OAuth).",
+    steps: [
+      "Create an integration at notion.so/my-integrations.",
+      "Run Test Handshake to verify MCP discovery.",
+      "Save & Connect.",
+    ],
+  },
+  {
+    id: "linear",
+    label: "Linear",
+    category: "Productivity",
+    protocol: "MCP",
+    zeroConfigOAuth: true,
+    defaultUrl: "https://mcp.linear.app/mcp",
+    desc: "Product issues & engineering triage",
+    docsUrl: "https://linear.app/docs/mcp",
+    authHint: "Linear API key or OAuth Bearer token.",
+    steps: [
+      "Generate an API key in Linear Settings → API.",
+      "Click Test Handshake to verify live Linear MCP tools.",
+      "Save & Connect.",
+    ],
+  },
+  {
+    id: "jira",
+    label: "Jira",
+    category: "Productivity",
+    protocol: "MCP",
+    zeroConfigOAuth: true,
+    defaultUrl: "https://mcp.atlassian.com/v2/mcp",
+    desc: "Escalated tickets & sprints",
+    docsUrl: "https://support.atlassian.com/atlassian-rovo-mcp-server/",
+    authHint: "Atlassian OAuth / API token.",
+    steps: [
+      "Authenticate via Atlassian Rovo MCP Server or API token.",
+      "Click Test Handshake and save.",
+    ],
+  },
+  {
+    id: "asana",
+    label: "Asana",
+    category: "Productivity",
+    protocol: "MCP",
+    defaultUrl: "https://mcp.asana.com/v2/mcp",
+    desc: "Onboarding checklists & milestones",
+    docsUrl: "https://developers.asana.com/docs/mcp",
+    tokenUrl: "https://app.asana.com/0/my-apps",
+    tokenButtonLabel: "Create Asana Token",
+    authHint: "Asana Personal Access Token or OAuth.",
+    steps: [
+      "Create a Personal Access Token in Asana Developer Console.",
+      "Run Test Handshake and save.",
+    ],
+  },
+  {
+    id: "calendly",
+    label: "Calendly",
+    category: "Productivity",
+    protocol: "API",
+    defaultUrl: "https://api.calendly.com",
+    desc: "Inbound demo & consultation links",
+    docsUrl: "https://developer.calendly.com/",
+    authHint: "Calendly Personal Access Token.",
+    steps: [
+      "Generate a token in Calendly Integrations → API & Webhooks.",
+      "Save credentials securely here.",
+    ],
+  },
+];
+
+export const CONNECTOR_CATEGORIES: ConnectorCategory[] = [
+  "All",
+  "Messaging",
+  "Ads & Analytics",
+  "CRM & Support",
+  "Payments",
+  "Data & Automation",
+  "Productivity",
+];
+
+export function getConnectorDef(id: string): ConnectorDef {
+  const found = CONNECTORS_CATALOG.find((c) => c.id === id);
+  if (found) return found;
+  const fallbackLabel = id
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  return {
+    id,
+    label: fallbackLabel || "Custom MCP Server",
+    category: "Data & Automation",
+    protocol: "MCP",
+    defaultUrl: "https://",
+    desc: "Custom HTTPS Streamable HTTP MCP endpoint.",
+    docsUrl: "https://modelcontextprotocol.io/docs",
+    authHint: "Optional Bearer token if the server requires authentication.",
+    steps: [
+      "Enter the HTTPS endpoint URL for this integration.",
+      "Click Test Handshake to verify JSON-RPC initialize + tools/list.",
+      "Save & Connect to add it to your workspace.",
+    ],
+  };
+}

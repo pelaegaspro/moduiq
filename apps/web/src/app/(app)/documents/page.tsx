@@ -24,6 +24,13 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   createDocumentUploadUrl,
   deleteDocument,
   getDocumentDownloadUrl,
@@ -318,19 +325,24 @@ export default function DocumentsVaultPage() {
               className="h-8 w-56 pl-8 text-xs sm:w-64"
             />
           </div>
-          <select
-            aria-label="Filter by document type"
+          <Select
             value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="h-8 rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+            onValueChange={(v) => {
+              if (v) setTypeFilter(v);
+            }}
           >
-            <option value="all">All types</option>
-            {DOCUMENT_TYPE_OPTIONS.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger aria-label="Filter by document type" className="h-8 w-40 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All types</SelectItem>
+              {DOCUMENT_TYPE_OPTIONS.map((t) => (
+                <SelectItem key={t} value={t}>
+                  {t}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         <div className="inline-flex h-8 items-center rounded-md border border-border bg-muted/40 p-0.5 text-xs">

@@ -23,6 +23,7 @@ import {
 } from "@/components/quotes/quote-template-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import {
   Dialog,
   DialogContent,
@@ -33,6 +34,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
@@ -464,18 +472,23 @@ export default function QuotesPage() {
               className="h-9 w-64 rounded-lg pl-8 text-xs"
             />
           </div>
-          <select
-            aria-label="Currency filter"
+          <Select
             value={currencyFilter}
-            onChange={(e) => setCurrencyFilter(e.target.value)}
-            className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
+            onValueChange={(v) => v && setCurrencyFilter(String(v))}
           >
-            <option value="ALL">All currencies</option>
-            <option value="AED">AED</option>
-            <option value="INR">INR</option>
-            <option value="USD">USD</option>
-            <option value="SAR">SAR</option>
-          </select>
+            <SelectTrigger aria-label="Currency filter" className="h-9 w-[140px] rounded-lg bg-card text-xs">
+              <SelectValue>
+                {currencyFilter === "ALL" ? "All currencies" : currencyFilter}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="ALL" className="text-xs">All currencies</SelectItem>
+              <SelectItem value="AED" className="text-xs">AED</SelectItem>
+              <SelectItem value="INR" className="text-xs">INR</SelectItem>
+              <SelectItem value="USD" className="text-xs">USD</SelectItem>
+              <SelectItem value="SAR" className="text-xs">SAR</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
       </section>
 
@@ -745,61 +758,72 @@ export default function QuotesPage() {
                 <Label htmlFor="q-lead" className="text-xs">
                   Link to record (optional)
                 </Label>
-                <select
-                  id="q-lead"
-                  value={leadId}
-                  onChange={(e) => {
-                    const id = e.target.value;
+                <Select
+                  value={leadId || "__none__"}
+                  onValueChange={(val) => {
+                    const id = !val || val === "__none__" ? "" : String(val);
                     setLeadId(id);
                     const found = leadsQuery.data?.find((l) => l.id === id);
                     if (found && !customerName.trim()) {
                       setCustomerName(found.full_name);
                     }
                   }}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
                 >
-                  <option value="">None</option>
-                  {(leadsQuery.data ?? []).map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.full_name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="q-lead" className="h-9 w-full rounded-lg bg-background text-xs">
+                    <SelectValue placeholder="None" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__" className="text-xs">None</SelectItem>
+                    {(leadsQuery.data ?? []).map((l) => (
+                      <SelectItem key={l.id} value={l.id} className="text-xs">
+                        {l.full_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="q-currency" className="text-xs">
                   Currency
                 </Label>
-                <select
-                  id="q-currency"
+                <Select
                   value={currency}
-                  onChange={(e) =>
-                    setCurrency(e.target.value as "AED" | "INR" | "USD" | "SAR")
+                  onValueChange={(v) =>
+                    v && setCurrency(v as "AED" | "INR" | "USD" | "SAR")
                   }
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
                 >
-                  <option value="AED">AED</option>
-                  <option value="INR">INR</option>
-                  <option value="USD">USD</option>
-                  <option value="SAR">SAR</option>
-                </select>
+                  <SelectTrigger id="q-currency" className="h-9 w-full rounded-lg bg-background text-xs">
+                    <SelectValue>{currency}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="AED" className="text-xs">AED</SelectItem>
+                    <SelectItem value="INR" className="text-xs">INR</SelectItem>
+                    <SelectItem value="USD" className="text-xs">USD</SelectItem>
+                    <SelectItem value="SAR" className="text-xs">SAR</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="q-tax" className="text-xs">
                   Tax rule
                 </Label>
-                <select
-                  id="q-tax"
+                <Select
                   value={taxPresetId}
-                  onChange={(e) => setTaxPresetId(e.target.value)}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                  onValueChange={(v) => v && setTaxPresetId(String(v))}
                 >
-                  {TAX_PRESETS.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="q-tax" className="h-9 w-full rounded-lg bg-background text-xs">
+                    <SelectValue>
+                      {TAX_PRESETS.find((t) => t.id === taxPresetId)?.label ?? "Tax rule"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TAX_PRESETS.map((t) => (
+                      <SelectItem key={t.id} value={t.id} className="text-xs">
+                        {t.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -928,11 +952,11 @@ export default function QuotesPage() {
                 <Label htmlFor="q-valid" className="text-xs">
                   Valid until
                 </Label>
-                <Input
+                <DatePicker
                   id="q-valid"
-                  type="date"
                   value={validUntil}
-                  onChange={(e) => setValidUntil(e.target.value)}
+                  placeholder="Pick expiry date"
+                  onChange={setValidUntil}
                 />
               </div>
               <div className="space-y-1">

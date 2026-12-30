@@ -17,6 +17,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   createEmailCampaign,
@@ -222,18 +229,24 @@ export default function MarketingEmailsPage() {
             </div>
             <div className="space-y-1">
               <Label>Target CRM Segment</Label>
-              <select
-                value={segmentId}
-                onChange={(e) => setSegmentId(e.target.value)}
-                className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs"
+              <Select
+                value={segmentId || "__all__"}
+                onValueChange={(v) => {
+                  if (v !== null) setSegmentId(v === "__all__" ? "" : v);
+                }}
               >
-                <option value="">All Contacts (with Email)</option>
-                {segments.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.match_count} matching)
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger className="h-9 w-full text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">All Contacts (with Email)</SelectItem>
+                  {segments.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      {s.name} ({s.match_count} matching)
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1">
               <Label>Email Subject</Label>

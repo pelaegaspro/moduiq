@@ -16,6 +16,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { createTicket, listTickets, updateTicket } from "@/lib/api-client";
@@ -138,17 +145,23 @@ export default function TicketsPage() {
                         </Badge>
                       </td>
                       <td className="px-4 py-3">
-                        <select
+                        <Select
                           value={t.status}
-                          onChange={(e) => updateMutation.mutate({ id: t.id, status: e.target.value })}
-                          className="h-8 rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
+                          onValueChange={(val) => {
+                            if (val) updateMutation.mutate({ id: t.id, status: String(val) });
+                          }}
                         >
-                          <option value="open">Open</option>
-                          <option value="in_progress">In progress</option>
-                          <option value="waiting">Waiting</option>
-                          <option value="resolved">Resolved</option>
-                          <option value="closed">Closed</option>
-                        </select>
+                          <SelectTrigger className="h-8 w-[124px] rounded-lg bg-card text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="open" className="text-xs">Open</SelectItem>
+                            <SelectItem value="in_progress" className="text-xs">In progress</SelectItem>
+                            <SelectItem value="waiting" className="text-xs">Waiting</SelectItem>
+                            <SelectItem value="resolved" className="text-xs">Resolved</SelectItem>
+                            <SelectItem value="closed" className="text-xs">Closed</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </td>
                     </tr>
                   ))}
@@ -178,30 +191,32 @@ export default function TicketsPage() {
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1.5">
                 <Label>Channel</Label>
-                <select
-                  value={channel}
-                  onChange={(e) => setChannel(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
-                >
-                  <option value="whatsapp">WhatsApp</option>
-                  <option value="email">Email</option>
-                  <option value="phone">Phone</option>
-                  <option value="web_chat">Web chat</option>
-                  <option value="manual">Manual</option>
-                </select>
+                <Select value={channel} onValueChange={(v) => v && setChannel(String(v))}>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="whatsapp" className="text-xs">WhatsApp</SelectItem>
+                    <SelectItem value="email" className="text-xs">Email</SelectItem>
+                    <SelectItem value="phone" className="text-xs">Phone</SelectItem>
+                    <SelectItem value="web_chat" className="text-xs">Web chat</SelectItem>
+                    <SelectItem value="manual" className="text-xs">Manual</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1.5">
                 <Label>Priority</Label>
-                <select
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
-                >
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                  <option value="urgent">Urgent</option>
-                </select>
+                <Select value={priority} onValueChange={(v) => v && setPriority(String(v))}>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="low" className="text-xs">Low</SelectItem>
+                    <SelectItem value="medium" className="text-xs">Medium</SelectItem>
+                    <SelectItem value="high" className="text-xs">High</SelectItem>
+                    <SelectItem value="urgent" className="text-xs">Urgent</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             <div className="space-y-1.5">

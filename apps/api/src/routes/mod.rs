@@ -51,6 +51,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/register", post(auth::register))
         .route("/auth/verify-email", post(auth::verify_email))
         .route("/auth/login", post(auth::login))
+        .route("/auth/oauth/google", post(auth::oauth_google))
         .route("/auth/refresh", post(auth::refresh))
         .route(
             "/auth/password-reset/request",

@@ -355,6 +355,17 @@ fn normalize_gemini_manifest(mut parsed: Value) -> Option<Value> {
     let obj = parsed.as_object_mut()?;
     obj.insert("schema_version".to_string(), json!("2.0"));
 
+    // Collect valid declared field keys so widgets never reference unknown keys like "status".
+    let valid_field_keys: std::collections::HashSet<String> = obj
+        .get("fields")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|f| f.get("key").and_then(|k| k.as_str()).map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+
     // Always ensure widgets is an array of strict objects matching dynamic_modules validation.
     let mut normalized_widgets: Vec<Value> = Vec::new();
     let default_widgets = json!([
@@ -386,9 +397,26 @@ fn normalize_gemini_manifest(mut parsed: Value) -> Option<Value> {
                 clean.insert("id".to_string(), json!(id));
                 clean.insert("type".to_string(), json!(wtype));
                 clean.insert("title".to_string(), json!(title));
-                for k in ["metric", "field", "value", "group_by"] {
-                    if let Some(val) = wo.get(k).and_then(|v| v.as_str()) {
-                        clean.insert(k.to_string(), json!(val));
+                if let Some(metric) = wo.get("metric").and_then(|v| v.as_str()) {
+                    clean.insert("metric".to_string(), json!(metric));
+                }
+                if let Some(field) = wo.get("field").and_then(|v| v.as_str()) {
+                    if valid_field_keys.contains(field) {
+                        clean.insert("field".to_string(), json!(field));
+                    } else if clean.get("metric").and_then(|v| v.as_str()) != Some("count") {
+                        clean.insert("metric".to_string(), json!("count"));
+                    }
+                }
+                if let Some(value) = wo.get("value").and_then(|v| v.as_str()) {
+                    if valid_field_keys.contains(value) {
+                        clean.insert("value".to_string(), json!(value));
+                    }
+                }
+                if let Some(group_by) = wo.get("group_by").and_then(|v| v.as_str()) {
+                    if group_by == "status" || valid_field_keys.contains(group_by) {
+                        clean.insert("group_by".to_string(), json!(group_by));
+                    } else {
+                        clean.insert("group_by".to_string(), json!("status"));
                     }
                 }
                 normalized_widgets.push(Value::Object(clean));

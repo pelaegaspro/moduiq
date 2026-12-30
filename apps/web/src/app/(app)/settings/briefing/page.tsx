@@ -21,6 +21,13 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useMe } from "@/hooks/use-me";
 import {
   getUserView,
@@ -368,18 +375,23 @@ export default function VoiceBriefingPage() {
                 <Label htmlFor="briefing-day" className="text-xs">
                   Call day
                 </Label>
-                <select
-                  id="briefing-day"
+                <Select
                   value={callDay}
-                  onChange={(e) => setCallDay(e.target.value)}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                  onValueChange={(v) => {
+                    if (v) setCallDay(v);
+                  }}
                 >
-                  {DAYS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="briefing-day" className="h-9 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {DAYS.map((d) => (
+                      <SelectItem key={d} value={d}>
+                        {d}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -399,16 +411,21 @@ export default function VoiceBriefingPage() {
                   <Label htmlFor="briefing-lang" className="text-xs">
                     Language
                   </Label>
-                  <select
-                    id="briefing-lang"
+                  <Select
                     value={language}
-                    onChange={(e) => setLanguage(e.target.value as LangCode)}
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none"
+                    onValueChange={(v) => {
+                      if (v) setLanguage(v as LangCode);
+                    }}
                   >
-                    <option value="en">English</option>
-                    <option value="ta">Tamil</option>
-                    <option value="ar">Arabic</option>
-                  </select>
+                    <SelectTrigger id="briefing-lang" className="h-9 w-full text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="en">English</SelectItem>
+                      <SelectItem value="ta">Tamil</SelectItem>
+                      <SelectItem value="ar">Arabic</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
             </div>

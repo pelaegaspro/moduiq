@@ -25,6 +25,13 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useMe } from "@/hooks/use-me";
 import {
   createCustomRole,
@@ -310,20 +317,25 @@ export default function TeamPage() {
                 <Label htmlFor="invite-role" className="text-xs">
                   Role
                 </Label>
-                <select
-                  id="invite-role"
+                <Select
                   value={effectiveRoleId}
-                  onChange={(e) => setInviteRoleId(e.target.value)}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs capitalize outline-none"
+                  onValueChange={(v) => {
+                    if (v) setInviteRoleId(v);
+                  }}
                 >
-                  {(team?.roles ?? [])
-                    .filter((r) => me?.role.name === "owner" || r.name !== "owner")
-                    .map((role) => (
-                      <option key={role.id} value={role.id}>
-                        {role.name}
-                      </option>
-                    ))}
-                </select>
+                  <SelectTrigger id="invite-role" className="h-9 w-full text-xs capitalize">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(team?.roles ?? [])
+                      .filter((r) => me?.role.name === "owner" || r.name !== "owner")
+                      .map((role) => (
+                        <SelectItem key={role.id} value={role.id} className="capitalize">
+                          {role.name}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
               </div>
               <Button
                 type="submit"
@@ -415,28 +427,36 @@ export default function TeamPage() {
                     </div>
                     <div className="flex items-center gap-2">
                       {canManage && !isSelf && member.status === "active" ? (
-                        <select
-                          aria-label={`Change role for ${member.full_name}`}
+                        <Select
                           value={currentRoleId}
-                          onChange={(e) =>
-                            roleMutation.mutate({
-                              userId: member.user_id,
-                              roleId: e.target.value,
-                            })
-                          }
-                          className="h-7 rounded-md border border-input bg-background px-2 text-xs capitalize outline-none"
+                          onValueChange={(v) => {
+                            if (v) {
+                              roleMutation.mutate({
+                                userId: member.user_id,
+                                roleId: v,
+                              });
+                            }
+                          }}
                         >
-                          {team.roles
-                            .filter(
-                              (r) =>
-                                me?.role.name === "owner" || r.name !== "owner"
-                            )
-                            .map((r) => (
-                              <option key={r.id} value={r.id}>
-                                {r.name}
-                              </option>
-                            ))}
-                        </select>
+                          <SelectTrigger
+                            aria-label={`Change role for ${member.full_name}`}
+                            className="h-7 w-28 text-xs capitalize"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {team.roles
+                              .filter(
+                                (r) =>
+                                  me?.role.name === "owner" || r.name !== "owner"
+                              )
+                              .map((r) => (
+                                <SelectItem key={r.id} value={r.id} className="capitalize">
+                                  {r.name}
+                                </SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
                       ) : (
                         <Badge
                           variant="outline"

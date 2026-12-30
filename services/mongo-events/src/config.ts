@@ -13,6 +13,8 @@ export interface ServiceConfig {
   mongodbDb: string;
   moduiqApiUrl: string;
   serviceKey: string;
+  corsAllowOrigin: string;
+  geminiApiKey: string;
 }
 
 export function loadConfig(): ServiceConfig {
@@ -25,5 +27,7 @@ export function loadConfig(): ServiceConfig {
       .trim()
       .replace(/\/+$/, ""),
     serviceKey: (process.env.MONGO_EVENTS_SERVICE_KEY ?? "").trim(),
+    corsAllowOrigin: (process.env.CORS_ALLOW_ORIGIN ?? "http://localhost:3000").trim() || "http://localhost:3000",
+    geminiApiKey: (process.env.GEMINI_API_KEY ?? "").trim(),
   };
 }

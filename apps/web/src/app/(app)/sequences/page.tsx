@@ -26,6 +26,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   createSequence,
@@ -295,15 +302,19 @@ export default function SequencesPage() {
               </div>
               <div className="space-y-1.5">
                 <Label>Primary channel</Label>
-                <select
+                <Select
                   value={channel}
-                  onChange={(e) => setChannel(e.target.value as "mixed" | "email" | "whatsapp")}
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
+                  onValueChange={(v) => v && setChannel(v as "mixed" | "email" | "whatsapp")}
                 >
-                  <option value="mixed">Mixed (WhatsApp + Email)</option>
-                  <option value="whatsapp">WhatsApp only</option>
-                  <option value="email">Email only</option>
-                </select>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="mixed" className="text-xs">Mixed (WhatsApp + Email)</SelectItem>
+                    <SelectItem value="whatsapp" className="text-xs">WhatsApp only</SelectItem>
+                    <SelectItem value="email" className="text-xs">Email only</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -345,17 +356,21 @@ export default function SequencesPage() {
                         className="h-8 w-20 rounded-lg text-xs tabular-nums"
                       />
                       <span className="text-[11px] text-muted-foreground">days delay</span>
-                      <select
+                      <Select
                         value={st.channel}
-                        onChange={(e) =>
-                          updateStep(idx, { channel: e.target.value as "email" | "whatsapp" | "task" })
+                        onValueChange={(v) =>
+                          v && updateStep(idx, { channel: v as "email" | "whatsapp" | "task" })
                         }
-                        className="h-8 rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
                       >
-                        <option value="whatsapp">WhatsApp</option>
-                        <option value="email">Email</option>
-                        <option value="task">Task</option>
-                      </select>
+                        <SelectTrigger className="h-8 w-[112px] rounded-lg bg-card text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="whatsapp" className="text-xs">WhatsApp</SelectItem>
+                          <SelectItem value="email" className="text-xs">Email</SelectItem>
+                          <SelectItem value="task" className="text-xs">Task</SelectItem>
+                        </SelectContent>
+                      </Select>
                       {steps.length > 1 && (
                         <Button
                           type="button"

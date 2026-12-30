@@ -16,6 +16,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { createSegment, deleteSegment, listSegments } from "@/lib/api-client";
 
 export default function SegmentsPage() {
@@ -187,32 +194,40 @@ export default function SegmentsPage() {
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1.5">
                 <Label>Stage</Label>
-                <select
-                  value={stage}
-                  onChange={(e) => setStage(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
+                <Select
+                  value={stage || "__any__"}
+                  onValueChange={(v) => setStage(!v || v === "__any__" ? "" : String(v))}
                 >
-                  <option value="">Any stage</option>
-                  <option value="new">New</option>
-                  <option value="qualified">Qualified</option>
-                  <option value="proposal">Proposal</option>
-                  <option value="negotiation">Negotiation</option>
-                  <option value="won">Won</option>
-                </select>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue placeholder="Any stage" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__any__" className="text-xs">Any stage</SelectItem>
+                    <SelectItem value="new" className="text-xs">New</SelectItem>
+                    <SelectItem value="qualified" className="text-xs">Qualified</SelectItem>
+                    <SelectItem value="proposal" className="text-xs">Proposal</SelectItem>
+                    <SelectItem value="negotiation" className="text-xs">Negotiation</SelectItem>
+                    <SelectItem value="won" className="text-xs">Won</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1.5">
                 <Label>Source</Label>
-                <select
-                  value={source}
-                  onChange={(e) => setSource(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring/40"
+                <Select
+                  value={source || "__any__"}
+                  onValueChange={(v) => setSource(!v || v === "__any__" ? "" : String(v))}
                 >
-                  <option value="">Any source</option>
-                  <option value="whatsapp">WhatsApp</option>
-                  <option value="meta_ads">Meta Ads</option>
-                  <option value="website">Website</option>
-                  <option value="referral">Referral</option>
-                </select>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue placeholder="Any source" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__any__" className="text-xs">Any source</SelectItem>
+                    <SelectItem value="whatsapp" className="text-xs">WhatsApp</SelectItem>
+                    <SelectItem value="meta_ads" className="text-xs">Meta Ads</SelectItem>
+                    <SelectItem value="website" className="text-xs">Website</SelectItem>
+                    <SelectItem value="referral" className="text-xs">Referral</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2.5">

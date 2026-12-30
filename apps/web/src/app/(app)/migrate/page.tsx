@@ -2,16 +2,19 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useMutation } from "@tanstack/react-query";
 import {
   ArrowRight,
   CheckCircle2,
   Database,
+  ExternalLink,
   Eye,
   FileSpreadsheet,
   Loader2,
   Play,
   ShieldCheck,
+  Upload,
 } from "lucide-react";
 import { ProviderLogo } from "@/components/connectors/provider-logo";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +23,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  createLead,
   fetchAndMigrateFromCrm,
   type DirectCrmMigrateResponse,
 } from "@/lib/api-client";
@@ -68,8 +79,95 @@ const PROVIDERS: Array<{
   },
 ];
 
-export default function MigrateCrmPage() {
-  const [provider, setProvider] = React.useState<ProviderId>("zoho");
+interface ParsedCsvRow {
+  full_name: string;
+  email?: string;
+  phone?: string;
+  company_name?: string;
+  estimated_value_aed?: number;
+}
+
+function parseSimpleCsv(text: string): ParsedCsvRow[] {
+  const lines = text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [];
+  const splitRow = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i] ?? "";
+      if (ch === '"') {
+        inQuotes = !inQuotes;
+      } else if (ch === "," && !inQuotes) {
+        out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  const headers = splitRow(lines[0] ?? "").map((h) => h.toLowerCase().trim());
+  const findIdx = (patterns: string[]) =>
+    headers.findIndex((h) => patterns.some((p) => h.includes(p)));
+  const nameIdx = findIdx(["full_name", "full name", "name", "contact"]);
+  const firstIdx = findIdx(["first_name", "first name"]);
+  const lastIdx = findIdx(["last_name", "last name"]);
+  const emailIdx = findIdx(["email", "e-mail"]);
+  const phoneIdx = findIdx(["phone", "mobile", "whatsapp", "tel"]);
+  const companyIdx = findIdx(["company", "organization", "org", "account"]);
+  const valueIdx = findIdx(["value", "amount", "deal", "revenue", "price"]);
+
+  const rows: ParsedCsvRow[] = [];
+  for (let i = 1; i < lines.length && rows.length < 500; i += 1) {
+    const cols = splitRow(lines[i] ?? "");
+    const rawName =
+      nameIdx >= 0
+        ? (cols[nameIdx] ?? "").trim()
+        : `${firstIdx >= 0 ? (cols[firstIdx] ?? "").trim() : ""} ${lastIdx >= 0 ? (cols[lastIdx] ?? "").trim() : ""}`.trim();
+    const email = emailIdx >= 0 ? (cols[emailIdx] ?? "").trim() : "";
+    const phone = phoneIdx >= 0 ? (cols[phoneIdx] ?? "").trim() : "";
+    const company = companyIdx >= 0 ? (cols[companyIdx] ?? "").trim() : "";
+    const rawVal = valueIdx >= 0 ? (cols[valueIdx] ?? "").replace(/[^0-9.]/g, "") : "";
+    const val = rawVal ? Number(rawVal) : 0;
+    const fullName = rawName || email || phone;
+    if (!fullName) continue;
+    rows.push({
+      full_name: fullName,
+      email: email || undefined,
+      phone: phone || undefined,
+      company_name: company || undefined,
+      estimated_value_aed: Number.isFinite(val) && val > 0 ? val : undefined,
+    });
+  }
+  return rows;
+}
+
+const VALID_PROVIDER_IDS: ProviderId[] = [
+  "hubspot",
+  "pipedrive",
+  "zoho",
+  "salesforce",
+  "airtable",
+];
+
+function MigrateCrmContent() {
+  const searchParams = useSearchParams();
+  const sourceParam = (searchParams.get("source") ?? "").trim().toLowerCase();
+  const initialMode: "api" | "csv" = sourceParam === "csv" ? "csv" : "api";
+  const initialProvider: ProviderId = VALID_PROVIDER_IDS.includes(
+    sourceParam as ProviderId
+  )
+    ? (sourceParam as ProviderId)
+    : "zoho";
+
+  const [mode, setMode] = React.useState<"api" | "csv">(initialMode);
+  const [provider, setProvider] = React.useState<ProviderId>(initialProvider);
   const [apiToken, setApiToken] = React.useState("");
   const [targetScope, setTargetScope] = React.useState("");
   const [entityMode, setEntityMode] = React.useState<"contacts" | "deals" | "both">("both");
@@ -77,6 +175,65 @@ export default function MigrateCrmPage() {
   const [maxRecords, setMaxRecords] = React.useState(250);
   const [result, setResult] = React.useState<DirectCrmMigrateResponse | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+
+  // CSV direct import state
+  const [csvFileName, setCsvFileName] = React.useState<string | null>(null);
+  const [csvRows, setCsvRows] = React.useState<ParsedCsvRow[]>([]);
+  const [csvImporting, setCsvImporting] = React.useState(false);
+  const [csvDone, setCsvDone] = React.useState<{ created: number; failed: number } | null>(null);
+
+  React.useEffect(() => {
+    if (sourceParam === "csv") {
+      setMode("csv");
+    } else if (VALID_PROVIDER_IDS.includes(sourceParam as ProviderId)) {
+      setMode("api");
+      setProvider(sourceParam as ProviderId);
+    }
+  }, [sourceParam]);
+
+  async function handleCsvFile(file: File | null) {
+    setError(null);
+    setCsvDone(null);
+    if (!file) {
+      setCsvFileName(null);
+      setCsvRows([]);
+      return;
+    }
+    const text = await file.text();
+    const parsed = parseSimpleCsv(text);
+    setCsvFileName(file.name);
+    setCsvRows(parsed);
+    if (parsed.length === 0) {
+      setError("Could not find any contact rows in this CSV. Make sure the first row has column headers (e.g. Name, Email, Phone, Company).");
+    }
+  }
+
+  async function handleImportCsvRows() {
+    if (csvRows.length === 0) return;
+    setCsvImporting(true);
+    setError(null);
+    setCsvDone(null);
+    let created = 0;
+    let failed = 0;
+    for (const row of csvRows) {
+      try {
+        await createLead({
+          full_name: row.full_name,
+          email: row.email,
+          phone: row.phone,
+          company_name: row.company_name,
+          estimated_value_aed: row.estimated_value_aed ?? 0,
+          source: "manual",
+          notes: `Imported from CSV (${csvFileName ?? "upload"})`,
+        });
+        created += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setCsvDone({ created, failed });
+    setCsvImporting(false);
+  }
 
   const selectedSpec = PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[0]!;
 
@@ -108,16 +265,139 @@ export default function MigrateCrmPage() {
             Migrate from an existing CRM
           </h2>
           <p className="text-xs text-muted-foreground">
-            Pull contacts, deals, and stages directly into this workspace. Tokens are never stored.
+            Pull contacts, deals, and stages via a one-time read-only API token, or upload a CSV spreadsheet directly.
           </p>
         </div>
-        <Link
-          href="/leads"
-          className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-8 gap-1.5 text-xs")}
-        >
-          <FileSpreadsheet className="size-3.5" /> Import CSV / Excel instead
-        </Link>
+        <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setMode("api");
+              setError(null);
+            }}
+            className={cn(
+              "rounded-md px-3 py-1.5 font-medium transition-colors",
+              mode === "api"
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            API Token Fetch
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode("csv");
+              setError(null);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors",
+              mode === "csv"
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <FileSpreadsheet className="size-3.5" /> CSV Upload
+          </button>
+        </div>
       </div>
+
+      {mode === "csv" ? (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm font-semibold">Upload CSV spreadsheet</CardTitle>
+            <CardDescription className="text-xs">
+              Export contacts or deals from any CRM as <code>.csv</code> (columns: Name, Email, Phone, Company, Value) and import straight into Leads.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-6 py-10 text-center transition-colors hover:border-primary/50 hover:bg-muted/35">
+              <Upload className="size-6 text-primary" />
+              <span className="text-xs font-medium text-foreground">
+                {csvFileName ? csvFileName : "Click to choose a .csv file"}
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                Up to 500 rows per upload · Parsed locally before import
+              </span>
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                onChange={(e) => void handleCsvFile(e.target.files?.[0] ?? null)}
+              />
+            </label>
+
+            {error && (
+              <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {error}
+              </div>
+            )}
+
+            {csvDone && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <CheckCircle2 className="size-4" />
+                  Imported {csvDone.created} record{csvDone.created === 1 ? "" : "s"}
+                  {csvDone.failed > 0 ? ` (${csvDone.failed} failed)` : ""}.
+                </span>
+                <Link href="/leads" className="underline underline-offset-4">
+                  View in Leads →
+                </Link>
+              </div>
+            )}
+
+            {csvRows.length > 0 && (
+              <>
+                <div className="overflow-x-auto rounded-lg border border-border">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">Name</th>
+                        <th className="px-3 py-2 font-medium">Company</th>
+                        <th className="px-3 py-2 font-medium">Email</th>
+                        <th className="px-3 py-2 font-medium">Phone</th>
+                        <th className="px-3 py-2 text-right font-medium">Value</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {csvRows.slice(0, 8).map((r, idx) => (
+                        <tr key={`${r.full_name}-${idx}`}>
+                          <td className="px-3 py-2 font-medium">{r.full_name}</td>
+                          <td className="px-3 py-2 text-muted-foreground">{r.company_name ?? "—"}</td>
+                          <td className="px-3 py-2 text-muted-foreground">{r.email ?? "—"}</td>
+                          <td className="px-3 py-2 text-muted-foreground">{r.phone ?? "—"}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {formatAed(r.estimated_value_aed ?? 0)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted-foreground">
+                    Showing first {Math.min(8, csvRows.length)} of {csvRows.length} rows
+                  </span>
+                  <Button
+                    size="sm"
+                    disabled={csvImporting}
+                    onClick={() => void handleImportCsvRows()}
+                    className="h-9 gap-1.5 bg-primary text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+                  >
+                    {csvImporting ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Play className="size-3.5" />
+                    )}
+                    Import {csvRows.length} record{csvRows.length === 1 ? "" : "s"}
+                  </Button>
+                </div>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      ) : (
+      <>
 
       {/* Step 1: Select Old CRM */}
       <Card>
@@ -169,6 +449,15 @@ export default function MigrateCrmPage() {
               <ShieldCheck className="size-3 text-emerald-400" /> One-time read-only fetch
             </Badge>
           </div>
+          <div className="pt-1">
+            <Link
+              href={`/settings/connectors/${provider}`}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline underline-offset-4"
+            >
+              Need help creating a {selectedSpec.label} token? Open setup guide
+              <ExternalLink className="size-3" />
+            </Link>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -197,32 +486,40 @@ export default function MigrateCrmPage() {
 
             <div className="space-y-1.5">
               <Label className="text-xs">Records to import</Label>
-              <select
+              <Select
                 value={entityMode}
-                onChange={(e) =>
-                  setEntityMode(e.target.value as "contacts" | "deals" | "both")
+                onValueChange={(v) =>
+                  v && setEntityMode(v as "contacts" | "deals" | "both")
                 }
-                className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs outline-none"
               >
-                <option value="both">Contacts &amp; Deals</option>
-                <option value="contacts">Contacts only</option>
-                <option value="deals">Deals only</option>
-              </select>
+                <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="both" className="text-xs">Contacts &amp; Deals</SelectItem>
+                  <SelectItem value="contacts" className="text-xs">Contacts only</SelectItem>
+                  <SelectItem value="deals" className="text-xs">Deals only</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs">Duplicates</Label>
-                <select
+                <Select
                   value={duplicateMode}
-                  onChange={(e) =>
-                    setDuplicateMode(e.target.value as "update" | "skip")
+                  onValueChange={(v) =>
+                    v && setDuplicateMode(v as "update" | "skip")
                   }
-                  className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs outline-none"
                 >
-                  <option value="update">Update existing</option>
-                  <option value="skip">Skip existing</option>
-                </select>
+                  <SelectTrigger className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="update" className="text-xs">Update existing</SelectItem>
+                    <SelectItem value="skip" className="text-xs">Skip existing</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Max records</Label>
@@ -357,6 +654,8 @@ export default function MigrateCrmPage() {
       )}
 
       {/* Zero-API Fallback */}
+      </>
+      )}
       <Card className="bg-muted/20">
         <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
           <div className="flex items-center gap-3">
@@ -364,7 +663,7 @@ export default function MigrateCrmPage() {
             <div>
               <div className="font-semibold">Using a custom admin panel or spreadsheet?</div>
               <div className="text-muted-foreground">
-                Export CSV or Excel and upload directly in Leads &amp; Pipeline, or stream live events via <code className="rounded bg-muted px-1 font-mono text-[10px]">POST /webhooks/inbound</code>.
+                Switch to the <strong className="font-medium text-foreground">CSV Upload</strong> tab above, or stream live events via <code className="rounded bg-muted px-1 font-mono text-[10px]">POST /webhooks/inbound</code>.
               </div>
             </div>
           </div>
@@ -377,5 +676,20 @@ export default function MigrateCrmPage() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+export default function MigrateCrmPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="flex items-center justify-center py-12 text-xs text-muted-foreground">
+          <Loader2 className="mr-2 size-4 animate-spin" />
+          Loading migration tool…
+        </div>
+      }
+    >
+      <MigrateCrmContent />
+    </React.Suspense>
   );
 }

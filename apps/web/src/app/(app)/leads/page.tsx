@@ -39,6 +39,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
 import {
@@ -573,18 +580,26 @@ export default function LeadsPage() {
                 Pipeline: {formatAed(forecastSummary.total)} · Weighted Forecast: {formatAed(forecastSummary.weighted)}
               </Badge>
               {(pipelinesQuery.data ?? []).length > 0 && (
-                <select
+                <Select
                   value={selectedPipelineId}
-                  onChange={(e) => setSelectedPipelineId(e.target.value)}
-                  className="h-7 rounded-lg border border-border bg-background px-2 text-[11px] outline-none"
+                  onValueChange={(v) => v && setSelectedPipelineId(String(v))}
                 >
-                  <option value="all">All Pipelines</option>
-                  {(pipelinesQuery.data ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger aria-label="Pipeline filter" className="h-7 w-auto min-w-[120px] rounded-lg bg-background text-[11px]">
+                    <SelectValue>
+                      {selectedPipelineId === "all"
+                        ? "All Pipelines"
+                        : (pipelinesQuery.data ?? []).find((p) => p.id === selectedPipelineId)?.name ?? "Pipeline"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all" className="text-xs">All Pipelines</SelectItem>
+                    {(pipelinesQuery.data ?? []).map((p) => (
+                      <SelectItem key={p.id} value={p.id} className="text-xs">
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               )}
               {layoutStatus && (
                 <span className="text-[11px] text-muted-foreground">
@@ -819,38 +834,54 @@ export default function LeadsPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <select
-                aria-label="Filter by stage"
+              <Select
                 value={stageFilter}
-                onChange={(e) => {
-                  setStageFilter(e.target.value as "all" | LeadStage);
-                  setActiveViewId(null);
+                onValueChange={(v) => {
+                  if (v) {
+                    setStageFilter(v as "all" | LeadStage);
+                    setActiveViewId(null);
+                  }
                 }}
-                className="h-7 rounded-lg border border-input bg-card px-2 text-[11px] outline-none"
               >
-                <option value="all">All stages</option>
-                {DEFAULT_STAGE_ORDER.map((s) => (
-                  <option key={s} value={s}>
-                    {getStageLabel(manifest, s).label}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Filter by source"
+                <SelectTrigger aria-label="Filter by stage" className="h-7 w-auto min-w-[108px] rounded-lg bg-card text-[11px]">
+                  <SelectValue>
+                    {stageFilter === "all"
+                      ? "All stages"
+                      : getStageLabel(manifest, stageFilter).label}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all" className="text-xs">All stages</SelectItem>
+                  {DEFAULT_STAGE_ORDER.map((s) => (
+                    <SelectItem key={s} value={s} className="text-xs">
+                      {getStageLabel(manifest, s).label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
                 value={sourceFilter}
-                onChange={(e) => {
-                  setSourceFilter(e.target.value as "all" | LeadSource);
-                  setActiveViewId(null);
+                onValueChange={(v) => {
+                  if (v) {
+                    setSourceFilter(v as "all" | LeadSource);
+                    setActiveViewId(null);
+                  }
                 }}
-                className="h-7 rounded-lg border border-input bg-card px-2 text-[11px] outline-none"
               >
-                <option value="all">All sources</option>
-                {(Object.keys(SOURCE_LABELS) as LeadSource[]).map((s) => (
-                  <option key={s} value={s}>
-                    {SOURCE_LABELS[s]}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger aria-label="Filter by source" className="h-7 w-auto min-w-[108px] rounded-lg bg-card text-[11px]">
+                  <SelectValue>
+                    {sourceFilter === "all" ? "All sources" : SOURCE_LABELS[sourceFilter]}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all" className="text-xs">All sources</SelectItem>
+                  {(Object.keys(SOURCE_LABELS) as LeadSource[]).map((s) => (
+                    <SelectItem key={s} value={s} className="text-xs">
+                      {SOURCE_LABELS[s]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <button
                 type="button"
                 onClick={() => {
@@ -1094,35 +1125,41 @@ export default function LeadsPage() {
                 <Label htmlFor="lead-source" className="text-xs">
                   Source
                 </Label>
-                <select
-                  id="lead-source"
+                <Select
                   value={source}
-                  onChange={(e) => setSource(e.target.value as LeadSource)}
-                  className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs outline-none"
+                  onValueChange={(v) => v && setSource(v as LeadSource)}
                 >
-                  {(Object.keys(SOURCE_LABELS) as LeadSource[]).map((s) => (
-                    <option key={s} value={s}>
-                      {SOURCE_LABELS[s]}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="lead-source" className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue>{SOURCE_LABELS[source]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(SOURCE_LABELS) as LeadSource[]).map((s) => (
+                      <SelectItem key={s} value={s} className="text-xs">
+                        {SOURCE_LABELS[s]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="lead-stage" className="text-xs">
                   Stage
                 </Label>
-                <select
-                  id="lead-stage"
+                <Select
                   value={stage}
-                  onChange={(e) => setStage(e.target.value as LeadStage)}
-                  className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs outline-none"
+                  onValueChange={(v) => v && setStage(v as LeadStage)}
                 >
-                  {DEFAULT_STAGE_ORDER.map((s) => (
-                    <option key={s} value={s}>
-                      {getStageLabel(manifest, s).label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="lead-stage" className="h-9 w-full rounded-lg bg-card text-xs">
+                    <SelectValue>{getStageLabel(manifest, stage).label}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {DEFAULT_STAGE_ORDER.map((s) => (
+                      <SelectItem key={s} value={s} className="text-xs">
+                        {getStageLabel(manifest, s).label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="lead-value" className="text-xs">
